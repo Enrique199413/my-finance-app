@@ -20,17 +20,14 @@ jobs:
 
       - uses: google-github-actions/setup-gcloud@v2
 
-      - name: Respaldo (export a Cloud Storage)
-        run: |
-          BUCKET=gs://my-finance-app-backups-5512d
-          gcloud storage buckets describe $BUCKET --project=my-finance-app-dev-5512d >/dev/null 2>&1 || \
-            gcloud storage buckets create $BUCKET --project=my-finance-app-dev-5512d --location=EU --uniform-bucket-level-access
-          gcloud storage buckets add-iam-policy-binding $BUCKET \
-            --member=serviceAccount:service-718824713212@gcp-sa-firestore.iam.gserviceaccount.com \
-            --role=roles/storage.admin
-          gcloud firestore export $BUCKET/pre-solo-super-2026-12-13 \
-            --collection-ids=accounts,budgets,categories,categorization_rules,debts,scheduled_incomes,transactions \
-            --project=my-finance-app-dev-5512d
+      - name: Respaldo (JSON)
+        run: python3 scripts/limpieza-datos.py dump
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: respaldo-financiero-pre-solo-super
+          path: respaldo/
+          retention-days: 90
 
       - name: Conteos antes
         run: python3 scripts/limpieza-datos.py counts
