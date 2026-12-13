@@ -48,7 +48,15 @@ def list_docs(path):
             return docs
 
 
-if sys.argv[1] == "counts":
+if sys.argv[1] == "dump":
+    import os
+    os.makedirs("respaldo", exist_ok=True)
+    for c in COLLECTIONS[:7]:
+        docs = list_docs(c)
+        with open(f"respaldo/{c}.json", "w") as f:
+            json.dump(docs, f)
+        print(f"{c}: {len(docs)} documentos respaldados")
+elif sys.argv[1] == "counts":
     for c in COLLECTIONS:
         print(f"{c}: {count(c)}")
 elif sys.argv[1] == "cleanup":
