@@ -75,7 +75,6 @@ async function decryptList(id: string, data: DocumentData): Promise<ShoppingList
         status: data.status,
         budget: data.budget == null ? undefined : await decAmount(data.budget),
         storeName: data.storeName == null ? undefined : await decText(data.storeName),
-        transactionId: data.transactionId ?? undefined,
         createdAt: data.createdAt?.toDate() || new Date(),
         completedAt: data.completedAt?.toDate(),
     };
@@ -303,15 +302,6 @@ export async function completeShoppingList(familyId: string, listId: string, cur
     await batch.commit();
 }
 
-/**
- * Links a shopping list to a transaction or unlinks it if transactionId is null.
- */
-export async function linkListToTransaction(familyId: string, listId: string, transactionId: string | null) {
-    const listRef = doc(db, 'families', familyId, 'shoppingLists', listId);
-    await updateDoc(listRef, {
-        transactionId
-    });
-}
 
 export async function getCompletedListsHistory(familyId: string): Promise<ShoppingList[]> {
     const listsRef = collection(db, 'families', familyId, 'shoppingLists');
