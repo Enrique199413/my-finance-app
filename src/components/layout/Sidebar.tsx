@@ -5,11 +5,6 @@ import { useAuth } from '../../context/AuthContext';
 import { useTheme } from '../../context/ThemeContext';
 import { useFamily } from '../../context/FamilyContext';
 import {
-    LayoutDashboard,
-    ArrowLeftRight,
-    Wallet,
-    Tags,
-    CreditCard,
     Users,
     Settings,
     LogOut,
@@ -23,24 +18,11 @@ import {
     Globe,
     ChevronDown,
     Plus,
-    ShoppingCart,
-    Wand2,
-    TrendingUp,
-    PiggyBank,
-    CalendarDays
+    ShoppingCart
 } from 'lucide-react';
 
 const navItems = [
-    { path: '/', icon: LayoutDashboard, labelKey: 'nav.dashboard' },
-    { path: '/transactions', icon: ArrowLeftRight, labelKey: 'nav.transactions' },
-    { path: '/shopping', icon: ShoppingCart, labelKey: 'Súper' },
-    { path: '/accounts', icon: Wallet, labelKey: 'nav.accounts' },
-    { path: '/categories', icon: Tags, labelKey: 'nav.categories' },
-    { path: '/savings', icon: PiggyBank, labelKey: 'Ahorro' },
-    { path: '/budgets', icon: TrendingUp, labelKey: 'Presupuestos' }, // TODO: Add translation key 'nav.budgets'
-    { path: '/debts', icon: CreditCard, labelKey: 'nav.debts' },
-    { path: '/scheduled-incomes', icon: CalendarDays, labelKey: 'Nóminas' },
-    { path: '/rules', icon: Wand2, labelKey: 'Reglas' },
+    { path: '/', icon: ShoppingCart, labelKey: 'Súper' },
     { path: '/family', icon: Users, labelKey: 'nav.family' },
     { path: '/settings', icon: Settings, labelKey: 'nav.settings' },
 ];
