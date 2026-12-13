@@ -8,20 +8,9 @@ import { FamilyProvider, useFamily } from './context/FamilyContext';
 import AppLayout from './components/layout/AppLayout';
 import LoginPage from './pages/LoginPage';
 import FamilySetupPage from './pages/FamilySetupPage';
-import DashboardPage from './pages/DashboardPage';
 import FamilyPage from './pages/FamilyPage';
-import AccountsPage from './pages/AccountsPage';
-import CategoriesPage from './pages/CategoriesPage';
-import TransactionsPage from './pages/TransactionsPage';
-import BudgetsPage from './pages/BudgetsPage';
-import DebtsPage from './pages/DebtsPage';
-import ImportPage from './pages/ImportPage';
 import SettingsPage from './pages/SettingsPage';
-import SavingsPage from './pages/SavingsPage';
-import DraftConsolidationPage from './pages/DraftConsolidationPage';
 import ShoppingListsPage from './pages/ShoppingListsPage';
-import RulesPage from './pages/RulesPage';
-import ScheduledIncomesPage from './pages/ScheduledIncomesPage';
 import VaultUnlockGuard from './components/layout/VaultUnlockGuard';
 import './i18n';
 
@@ -105,20 +94,10 @@ function AppRoutes() {
           </ProtectedRoute>
         }
       >
-        <Route path="/" element={<DashboardPage />} />
-        <Route path="/transactions" element={<TransactionsPage />} />
-        <Route path="/accounts" element={<AccountsPage />} />
-        <Route path="/categories" element={<CategoriesPage />} />
-        <Route path="/budgets" element={<BudgetsPage />} />
-        <Route path="/debts" element={<DebtsPage />} />
-        <Route path="/savings" element={<SavingsPage />} />
+        <Route path="/" element={<ShoppingListsPage />} />
+        <Route path="/shopping" element={<ShoppingListsPage />} />
         <Route path="/family" element={<FamilyPage />} />
         <Route path="/settings" element={<SettingsPage />} />
-        <Route path="/shopping" element={<ShoppingListsPage />} />
-        <Route path="/rules" element={<RulesPage />} />
-        <Route path="/scheduled-incomes" element={<ScheduledIncomesPage />} />
-        <Route path="/import" element={<ImportPage />} />
-        <Route path="/import/draft/:batchId" element={<DraftConsolidationPage />} />
       </Route>
       <Route path="*" element={<Navigate to="/" />} />
     </Routes>
