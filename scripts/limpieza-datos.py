@@ -56,6 +56,24 @@ if sys.argv[1] == "dump":
         with open(f"respaldo/{c}.json", "w") as f:
             json.dump(docs, f)
         print(f"{c}: {len(docs)} documentos respaldados")
+elif sys.argv[1] == "delete":
+    def delete_collection(path):
+        total = 0
+        while True:
+            docs = list_docs(path)
+            if not docs:
+                return total
+            for d in docs:
+                doc_path = d["name"].split("/documents/")[1]
+                subs = call("POST", f"{BASE}/{doc_path}:listCollectionIds", {})
+                for sub in subs.get("collectionIds", []):
+                    total += delete_collection(f"{doc_path}/{sub}")
+            for i in range(0, len(docs), 400):
+                writes = [{"delete": d["name"]} for d in docs[i:i + 400]]
+                call("POST", f"{BASE}:commit", {"writes": writes})
+            total += len(docs)
+    for c in COLLECTIONS[:7]:
+        print(f"{c}: {delete_collection(c)} documentos borrados")
 elif sys.argv[1] == "counts":
     for c in COLLECTIONS:
         print(f"{c}: {count(c)}")
