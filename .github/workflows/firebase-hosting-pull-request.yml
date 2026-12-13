@@ -35,7 +35,7 @@ jobs:
         run: |
           set -o pipefail
           npx -y firebase-tools@latest hosting:channel:deploy pr-${{ github.event.pull_request.number }} --expires 7d --project my-finance-app-dev-5512d --non-interactive | tee deploy.log
-          URL=$(grep -oE 'https://[a-z0-9-]+\.web\.app' deploy.log | head -1)
+          URL=$(grep -oE 'https://[a-z0-9-]+--pr-[0-9]+-[a-z0-9]+\.web\.app' deploy.log | head -1)
           echo "url=$URL" >> "$GITHUB_OUTPUT"
       - uses: actions/github-script@v7
         with:
