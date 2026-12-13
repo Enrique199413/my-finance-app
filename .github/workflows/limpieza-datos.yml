@@ -33,12 +33,8 @@ jobs:
         run: python3 scripts/limpieza-datos.py counts
 
       - name: Borrar colecciones financieras
-        run: |
-          npm install -g firebase-tools
-          for c in accounts budgets categories categorization_rules debts scheduled_incomes transactions; do
-            firebase firestore:delete -r -y --project my-finance-app-dev-5512d "$c"
-          done
-
+        run: python3 scripts/limpieza-datos.py delete
+      
       - name: Limpiar transactionId heredado de las listas
         run: python3 scripts/limpieza-datos.py cleanup
 
