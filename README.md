@@ -53,3 +53,4 @@ Detalles:
 - Nada de índices especulativos: un índice nuevo se añade al archivo en el mismo PR que introduce la consulta que lo necesita. Un índice creado desde la consola y no añadido al archivo se eliminará en el siguiente despliegue.
 - Los filtros secundarios (cuenta, categoría, tipo) se aplican en cliente sobre el rango de fechas, para no multiplicar índices compuestos.
 - Un índice nuevo tarda en construirse: si el código depende de él, despliega el índice en un PR previo.
+
