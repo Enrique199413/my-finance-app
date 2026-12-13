@@ -53,142 +53,8 @@ export interface FamilyMember {
 }
 
 // ===== ACCOUNTS =====
-export type AccountType = 'checking' | 'savings' | 'credit' | 'cash';
 
-export interface BankAccount {
-    id: string;
-    familyId: string;
-    name: string;
-    bank: string;
-    type: AccountType;
-    currency: string;
-    ownerId: string;
-    balance: number; // Used as legacy fallback
-    initialBalance?: number;
-    balanceStartDate?: Date | null;
-    createdAt: Date;
-}
-
-// ===== TRANSACTIONS =====
-export type TransactionType = 'income' | 'expense' | 'transfer';
-
-export interface Transaction {
-    id: string;
-    accountId: string;
-    familyId: string;
-    amount: number;
-    type: TransactionType;
-    description: string;
-    categoryId?: string;
-    date: Date;
-    importBatch?: string;
-    createdAt: Date;
-}
-
-export interface DraftTransaction extends Transaction {
-    status: 'pending' | 'categorized' | 'ignored';
-    originalDescription: string;
-    suggestedCategoryId?: string;
-    confidence?: 'high' | 'medium' | 'low';
-}
-
-// ===== CATEGORIES =====
-export interface Category {
-    id: string;
-    familyId: string;
-    name: string;
-    icon: string;
-    color: string;
-    type: 'income' | 'expense';
-    parentId?: string;
-    isSavings?: boolean;
-    isCashFlow?: boolean;
-}
-
-export interface CategorizationRule {
-    id: string;
-    familyId: string;
-    pattern: string;
-    matchType: 'exact' | 'contains' | 'startsWith';
-    categoryId: string;
-    createdAt: Date;
-    inferred?: boolean;
-}
-
-// ===== SCHEDULED INCOMES =====
-export interface ScheduledIncome {
-    id: string;
-    familyId: string;
-    name: string;
-    estimatedAmount: number;
-    categoryId: string;
-    accountId: string;
-    createdAt: Date;
-}
-
-// ===== BUDGETS =====
-export interface Budget {
-    id: string;
-    familyId: string;
-    name: string;
-    amount: number;
-    categoryIds: string[];
-    period: 'monthly';
-    startMonth: string;
-    endMonth?: string;
-    versionGroupId?: string;
-    createdAt: Date;
-}
-
-// ===== DEBTS =====
-export interface Debt {
-    id: string;
-    familyId: string;
-    name: string;
-    totalAmount: number;
-    paidAmount: number;
-    interestRate: number;
-    minimumPayment: number;
-    dueDate?: Date | null;
-    paymentType: 'manual' | 'auto';
-    autoPaymentDay?: number;
-    autoPaymentAccountId?: string;
-    currency: string;
-    ownerId: string;
-    createdAt: Date;
-}
-
-// ===== CSV IMPORT =====
-export interface CSVColumnMapping {
-    date: string;
-    amount: string;
-    description: string;
-    type?: string;
-    category?: string;
-}
-
-export interface ImportBatch {
-    id: string;
-    familyId: string;
-    accountId: string;
-    fileName: string;
-    rowCount: number;
-    importedAt: Date;
-    importedBy: string;
-}
-export interface DraftBatch {
-    id: string;
-    familyId: string;
-    accountId: string;
-    fileName: string;
-    status: 'uploading' | 'categorizing' | 'reviewing' | 'completed';
-    totalRows: number;
-    processedRows: number;
-    createdAt: Date;
-    updatedAt: Date;
-}
-
-// ===== SHOPPING LISTS =====
+// ===== SHOPPING =====
 export interface ShoppingList {
     id: string;
     familyId: string;
@@ -196,7 +62,6 @@ export interface ShoppingList {
     status: 'pending' | 'completed';
     budget?: number;
     storeName?: string;
-    transactionId?: string;
     createdAt: Date;
     completedAt?: Date;
 }
