@@ -31,4 +31,4 @@ jobs:
         with:
           workload_identity_provider: projects/718824713212/locations/global/workloadIdentityPools/github-actions/providers/github
           service_account: github-actions-hosting@my-finance-app-dev-5512d.iam.gserviceaccount.com
-      - run: npx -y firebase-tools@latest deploy --only hosting,firestore:indexes --project my-finance-app-dev-5512d
+      - run: npx -y firebase-tools@latest deploy --only hosting,firestore:indexes,firestore:rules --project my-finance-app-dev-5512d
