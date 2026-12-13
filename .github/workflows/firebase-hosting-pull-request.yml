@@ -1,9 +1,9 @@
-# Despliegue de preview a Firebase Hosting en cada pull request.
+# Despliegue de preview a Firebase Hosting en cada pull request, sin claves.
 name: Deploy to Firebase Hosting on PR
 on: pull_request
 permissions:
-  checks: write
   contents: read
+  id-token: write
   pull-requests: write
 jobs:
   build_and_preview:
@@ -24,8 +24,8 @@ jobs:
           VITE_FIREBASE_STORAGE_BUCKET: ${{ secrets.VITE_FIREBASE_STORAGE_BUCKET }}
           VITE_FIREBASE_MESSAGING_SENDER_ID: ${{ secrets.VITE_FIREBASE_MESSAGING_SENDER_ID }}
           VITE_FIREBASE_APP_ID: ${{ secrets.VITE_FIREBASE_APP_ID }}
-      - uses: FirebaseExtended/action-hosting-deploy@v0
+      - uses: google-github-actions/auth@v2
         with:
-          repoToken: ${{ secrets.GITHUB_TOKEN }}
-          firebaseServiceAccount: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_MY_FINANCE_APP_DEV_5512D }}
-          projectId: my-finance-app-dev-5512d
+          workload_identity_provider: projects/718824713212/locations/global/workloadIdentityPools/github-actions/providers/github
+          service_account: github-actions-hosting@my-finance-app-dev-5512d.iam.gserviceaccount.com
+      - run: npx -y firebase-tools@latest hosting:channel:deploy pr-${{ github.event.pull_request.number }} --expires 7d --project my-finance-app-dev-5512d --non-interactive
