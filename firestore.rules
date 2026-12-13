@@ -3,36 +3,44 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    // Allow users to completely manage their own profile and keys
+    // Perfiles de usuario: cada quien gestiona el suyo; la lectura por otros
+    // usuarios autenticados hace falta para obtener la llave pública RSA al
+    // compartir la bóveda.
     match /users/{userId} {
-      allow read, write: if request.auth != null && request.auth.uid == userId;
-      // Other family members might need to read the public key to wrap the vault key
-      allow read: if request.auth != null; 
+      allow read: if request.auth != null;
+      allow write: if request.auth != null && request.auth.uid == userId;
     }
 
-    // Vault Escrow System Security (E2EE)
-    // - Only the specific recipient can READ their own envelope key
-    // - Any authenticated family member can WRITE/approve an envelope key
-    match /families/{familyId}/escrow/{memberId} {
-      allow read: if request.auth != null && request.auth.uid == memberId;
-      allow write: if request.auth != null; 
+    // Membresías de familia.
+    match /familyMembers/{memberId} {
+      allow read, write: if request.auth != null;
     }
 
-    // Family and general subcollections fallback
-    // Since this is a personal app, family members are trusted with each other's data
+    // Familia.
     match /families/{familyId} {
       allow read, write: if request.auth != null;
     }
-    
-    match /families/{familyId}/{document=**} {
-      // Prevent wildcards from overriding the escrow rules
-      // Escrow rules take precedence according to subcollections hierarchy.
-      allow read, write: if request.auth != null;
+
+    // Bóveda (E2EE): solo el destinatario lee su sobre de llave; cualquier
+    // miembro autenticado puede escribir/aprobar un sobre. Sin comodín sobre
+    // subcolecciones para que esta restricción de lectura sea efectiva.
+    match /families/{familyId}/escrow/{memberId} {
+      allow read: if request.auth != null && request.auth.uid == memberId;
+      allow write: if request.auth != null;
     }
 
-    // General fallback for unmanaged routes
-    match /{document=**} {
+    // Listas del supermercado: contenido cifrado con la llave maestra
+    // familiar; sin ella, un administrador de Firebase solo ve ciphertext
+    // y metadatos (fechas, estado, marcado).
+    match /families/{familyId}/shoppingLists/{listId} {
       allow read, write: if request.auth != null;
+
+      match /items/{itemId} {
+        allow read, write: if request.auth != null;
+      }
     }
+
+    // Todo lo demás queda denegado por defecto: las colecciones financieras
+    // heredadas ya no son accesibles desde la app.
   }
 }
