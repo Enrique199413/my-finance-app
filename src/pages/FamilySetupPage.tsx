@@ -11,7 +11,6 @@ import toast from 'react-hot-toast';
 
 type Step = 'choose' | 'create-family' | 'join-family' | 'setup-vault' | 'waiting-approval' | 'done';
 
-const CURRENCIES = ['EUR', 'MXN', 'USD', 'GBP'];
 
 export default function FamilySetupPage({ onComplete }: { onComplete?: () => void }) {
     const { t, i18n } = useTranslation();
