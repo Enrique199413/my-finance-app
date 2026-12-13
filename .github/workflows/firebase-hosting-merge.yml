@@ -4,8 +4,8 @@ on:
   push:
     branches:
       - main
-      paths-ignore:
-    - '**.md'
+    paths-ignore:
+      - '**.md'
 permissions:
   contents: read
   id-token: write
@@ -31,4 +31,4 @@ jobs:
         with:
           workload_identity_provider: projects/718824713212/locations/global/workloadIdentityPools/github-actions/providers/github
           service_account: github-actions-hosting@my-finance-app-dev-5512d.iam.gserviceaccount.com
-      - run: npx -y firebase-tools@latest deploy --only hosting,firestore:indexes --project my-finance-app-dev-5512d --non-interactive --force
+      - run: npx -y firebase-tools@latest deploy --only hosting,firestore:indexes --project my-finance-app-dev-5512d
