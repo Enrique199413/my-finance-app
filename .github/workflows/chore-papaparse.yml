@@ -22,4 +22,5 @@ jobs:
           git push origin chore/quitar-papaparse
       - env:
           GH_TOKEN: ${{ github.token }}
-        run: gh pr create --title "chore(deps): quitar papaparse sin uso" --body "papaparse y @types/papaparse ya no se usan tras el refactor solo-súper. Lockfile regenerado con npm uninstall en CI." --base main --head chore/quitar-papaparse
+        run: |
+          gh pr create --title "chore(deps): quitar papaparse sin uso" --body "papaparse y @types/papaparse ya no se usan tras el refactor solo-súper. Lockfile regenerado con npm uninstall en CI." --base main --head chore/quitar-papaparse
