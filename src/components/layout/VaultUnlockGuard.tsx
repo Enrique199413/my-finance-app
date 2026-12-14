@@ -3,8 +3,8 @@ import { ShieldCheck, Lock, ArrowRight, Loader } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { useAuth } from '../../context/AuthContext';
 import { useFamily } from '../../context/FamilyContext';
-import { getMemoryVaultKey, setMemoryVaultKey, unlockEscrowPayload, unwrapMasterKeyWithRSA, loadVaultKeyFromStorage, saveVaultKeyToStorage, clearVaultKeyFromStorage, type EscrowPayload } from '../../services/crypto.service';
-import { doc, getDoc } from 'firebase/firestore';
+import { getMemoryVaultKey, setMemoryVaultKey, unlockEscrowPayload, unwrapMasterKeyWithRSA, generateRSAKeyPair, loadVaultKeyFromStorage, saveVaultKeyToStorage, clearVaultKeyFromStorage, type EscrowPayload } from '../../services/crypto.service';
+import { collection, doc, getDoc, getDocs, query, updateDoc, where } from 'firebase/firestore';
 import { db } from '../../services/firebase';
 
 export default function VaultUnlockGuard({ children }: { children: React.ReactNode }) {
@@ -15,6 +15,8 @@ export default function VaultUnlockGuard({ children }: { children: React.ReactNo
     const [loading, setLoading] = useState(false);
     const [escrowPayload, setEscrowPayload] = useState<EscrowPayload | null>(null);
     const [keepUnlocked, setKeepUnlocked] = useState(appUser?.preferences?.keepVaultUnlocked || false);
+    const [requestSent, setRequestSent] = useState(false);
+    const [requesting, setRequesting] = useState(false);
 
     useEffect(() => {
         // If no user/family, or vault is not enabled for this family, do nothing.
@@ -62,34 +64,39 @@ export default function VaultUnlockGuard({ children }: { children: React.ReactNo
         fetchEscrowAndStorage();
     }, [user, family, appUser]);
 
-    const handleUnlock = async () => {
-        if (!escrowPayload) return;
+    const rsaEnvelope = escrowPayload
+        ? (escrowPayload.rsaEncryptedKey || (!escrowPayload.salt ? escrowPayload.encryptedKey : undefined))
+        : undefined;
+    const hasPrivateKey = !!user && !!localStorage.getItem(`rsa_private_${user.uid}`);
+    const canUseRsa = !!rsaEnvelope && hasPrivateKey;
+    const canUsePin = !!escrowPayload?.salt;
+
+    const handleUnlock = async (payloadOverride?: EscrowPayload) => {
+        const payload = payloadOverride || escrowPayload;
+        if (!payload) return;
 
         setLoading(true);
         try {
             let unlockedMasterKey;
+            const envelope = payload.rsaEncryptedKey || (!payload.salt ? payload.encryptedKey : undefined);
+            const privateKeyPem = localStorage.getItem(`rsa_private_${user!.uid}`);
 
-            // Determine if it's an RSA Escrow or classic PBKDF2 Escrow
-            // The RSA escrow from FamilyPage has `encryptedKey` without `salt` property
-            if (!escrowPayload.salt) {
-                // RSA Envelope Key flow
-                const privateKeyPem = localStorage.getItem(`rsa_private_${user!.uid}`);
-                if (!privateKeyPem) {
-                    toast.error("Llave privada no encontrada en este navegador.");
-                    throw new Error("Missing local private key");
-                }
-
-                unlockedMasterKey = await unwrapMasterKeyWithRSA(escrowPayload.encryptedKey, privateKeyPem);
-            } else {
-                // Classic PIN-based PBKDF2 flow (original creator)
+            if (envelope && privateKeyPem) {
+                // Sobre RSA + llave privada en este dispositivo
+                unlockedMasterKey = await unwrapMasterKeyWithRSA(envelope, privateKeyPem);
+            } else if (payload.salt) {
+                // Escrow PIN clásico
                 if (pin.length < 6) {
                     setLoading(false);
                     return;
                 }
-                unlockedMasterKey = await unlockEscrowPayload(escrowPayload, pin);
+                unlockedMasterKey = await unlockEscrowPayload(payload, pin);
+            } else {
+                toast.error('Este dispositivo no tiene tu llave. Solicita acceso para que te aprueben aquí.');
+                setLoading(false);
+                return;
             }
 
-            // If we succeed, save it back to RAM
             setMemoryVaultKey(unlockedMasterKey);
 
             if (keepUnlocked) {
@@ -107,9 +114,54 @@ export default function VaultUnlockGuard({ children }: { children: React.ReactNo
         } catch (err) {
             console.error("Failed to unlock vault:", err);
             toast.error('Ocurrió un error al intentar desbloquear la bóveda.');
-            setPin(''); // Clear input on failure for security
+            setPin('');
         }
         setLoading(false);
+    };
+
+    // Dispositivo/dominio nuevo sin llave privada: generar par nuevo aquí y
+    // pedir aprobación a un miembro que tenga la bóveda desbloqueada.
+    const handleRequestAccess = async () => {
+        if (!user || !family) return;
+        setRequesting(true);
+        try {
+            const keyPair = await generateRSAKeyPair();
+            localStorage.setItem(`rsa_private_${user.uid}`, keyPair.privateKey);
+
+            const membersQuery = query(
+                collection(db, 'familyMembers'),
+                where('familyId', '==', family.id),
+                where('userId', '==', user.uid)
+            );
+            const snap = await getDocs(membersQuery);
+            if (snap.empty) throw new Error('No se encontró tu registro de miembro');
+            await updateDoc(doc(db, 'familyMembers', snap.docs[0].id), {
+                publicKey: keyPair.publicKey,
+                vaultAccessRequestedAt: Date.now(),
+            });
+            setRequestSent(true);
+            toast.success('Solicitud enviada');
+        } catch (err) {
+            console.error('Error requesting vault access:', err);
+            toast.error('No se pudo enviar la solicitud. Inténtalo de nuevo.');
+        }
+        setRequesting(false);
+    };
+
+    // Tras la aprobación, el escrow cambió: recargarlo y desbloquear.
+    const handleRetryAfterApproval = async () => {
+        if (!user || !family) return;
+        try {
+            const snap = await getDoc(doc(db, 'families', family.id, 'escrow', user.uid));
+            if (snap.exists()) {
+                const payload = snap.data() as EscrowPayload;
+                setEscrowPayload(payload);
+                await handleUnlock(payload);
+            }
+        } catch (err) {
+            console.error('Error reloading escrow:', err);
+            toast.error('No se pudo comprobar la aprobación.');
+        }
     };
 
     if (!isLocked) {
@@ -140,17 +192,16 @@ export default function VaultUnlockGuard({ children }: { children: React.ReactNo
                             <Loader size={24} className="animate-spin mb-2" />
                             <span className="text-sm">Obteniendo credenciales seguras...</span>
                         </div>
-                    ) : !escrowPayload.salt ? (
+                    ) : canUseRsa ? (
                         <div className="space-y-4 mt-6">
                             <div className="p-4 rounded-xl bg-accent-50 dark:bg-accent-900/10 border border-accent-100 dark:border-accent-900/30">
                                 <p className="text-sm text-accent-700 dark:text-accent-400 font-medium font-semibold mb-1">
                                     ¡Acceso Aprobado! 🎉
                                 </p>
                                 <p className="text-xs text-accent-600/80 dark:text-accent-400/80">
-                                    Un administrador te ha dado acceso. Tu dispositivo desencriptará la llave automáticamente.
+                                    Este dispositivo tiene tu llave y descifrará la bóveda automáticamente.
                                 </p>
                             </div>
-                            
                             <div className="flex items-center gap-2 max-w-xs mx-auto mt-4 text-sm text-black/70 dark:text-white/70 justify-center">
                                 <input
                                     type="checkbox"
@@ -161,9 +212,8 @@ export default function VaultUnlockGuard({ children }: { children: React.ReactNo
                                 />
                                 <label htmlFor="keepUnlockedRSA">Mantener desbloqueado por 1 mes</label>
                             </div>
-
                             <button
-                                onClick={handleUnlock}
+                                onClick={() => handleUnlock()}
                                 disabled={loading}
                                 className="btn-primary w-full max-w-xs mx-auto flex items-center justify-center gap-2 py-3 disabled:opacity-50 mt-4"
                             >
@@ -172,40 +222,89 @@ export default function VaultUnlockGuard({ children }: { children: React.ReactNo
                         </div>
                     ) : (
                         <div className="space-y-4">
-                            <div>
-                                <div className="relative max-w-xs mx-auto">
-                                    <Lock size={18} className="absolute left-4 top-1/2 -translate-y-1/2 text-black/40" />
-                                    <input
-                                        type="password"
-                                        maxLength={6}
-                                        value={pin}
-                                        onChange={(e) => setPin(e.target.value.replace(/\D/g, ''))}
-                                        onKeyDown={(e) => e.key === 'Enter' && handleUnlock()}
-                                        placeholder="••••••"
-                                        className="input-field pl-12 text-center tracking-[0.5em] text-xl font-mono py-3"
-                                        autoFocus
-                                    />
-                                </div>
-                            </div>
-                            
-                            <div className="flex items-center gap-2 max-w-xs mx-auto mt-4 text-sm text-black/70 dark:text-white/70 justify-center">
-                                <input
-                                    type="checkbox"
-                                    id="keepUnlockedPIN"
-                                    checked={keepUnlocked}
-                                    onChange={(e) => setKeepUnlocked(e.target.checked)}
-                                    className="rounded border-gray-300 text-primary-600 focus:ring-primary-500 cursor-pointer"
-                                />
-                                <label htmlFor="keepUnlockedPIN" className="cursor-pointer">Mantener desbloqueado por 1 mes</label>
-                            </div>
+                            {canUsePin && !requestSent && (
+                                <>
+                                    <div className="relative max-w-xs mx-auto">
+                                        <Lock size={18} className="absolute left-4 top-1/2 -translate-y-1/2 text-black/40" />
+                                        <input
+                                            type="password"
+                                            maxLength={6}
+                                            value={pin}
+                                            onChange={(e) => setPin(e.target.value.replace(/\D/g, ''))}
+                                            onKeyDown={(e) => e.key === 'Enter' && handleUnlock()}
+                                            placeholder="••••••"
+                                            className="input-field pl-12 text-center tracking-[0.5em] text-xl font-mono py-3"
+                                            autoFocus
+                                        />
+                                    </div>
+                                    <div className="flex items-center gap-2 max-w-xs mx-auto mt-4 text-sm text-black/70 dark:text-white/70 justify-center">
+                                        <input
+                                            type="checkbox"
+                                            id="keepUnlockedPIN"
+                                            checked={keepUnlocked}
+                                            onChange={(e) => setKeepUnlocked(e.target.checked)}
+                                            className="rounded border-gray-300 text-primary-600 focus:ring-primary-500 cursor-pointer"
+                                        />
+                                        <label htmlFor="keepUnlockedPIN" className="cursor-pointer">Mantener desbloqueado por 1 mes</label>
+                                    </div>
+                                    <button
+                                        onClick={() => handleUnlock()}
+                                        disabled={loading || pin.length < 6}
+                                        className="btn-primary w-full max-w-xs mx-auto flex items-center justify-center gap-2 py-3 disabled:opacity-50 mt-4"
+                                    >
+                                        {loading ? 'Descifrando...' : <>Desbloquear con PIN <ArrowRight size={18} /></>}
+                                    </button>
+                                    <p className="text-xs text-black/60 dark:text-white/60 pt-2">
+                                        ¿No recuerdas tu PIN o es un dispositivo nuevo?
+                                    </p>
+                                </>
+                            )}
 
-                            <button
-                                onClick={handleUnlock}
-                                disabled={loading || pin.length < 6}
-                                className="btn-primary w-full max-w-xs mx-auto flex items-center justify-center gap-2 py-3 disabled:opacity-50 mt-4"
-                            >
-                                {loading ? 'Descifrando...' : <>Desbloquear <ArrowRight size={18} /></>}
-                            </button>
+                            {!requestSent ? (
+                                <>
+                                    {!canUsePin && (
+                                        <div className="p-4 rounded-xl bg-warning-500/10 border border-warning-500/30">
+                                            <p className="text-sm font-semibold mb-1">Este dispositivo no tiene tu llave</p>
+                                            <p className="text-xs text-black/70 dark:text-white/70">
+                                                Tu llave de la bóveda vive en el navegador donde la creaste. Solicita acceso aquí y un miembro con la bóveda desbloqueada te aprueba desde Familia.
+                                            </p>
+                                        </div>
+                                    )}
+                                    <button
+                                        onClick={handleRequestAccess}
+                                        disabled={requesting}
+                                        className={`${canUsePin ? 'btn-secondary' : 'btn-primary'} w-full max-w-xs mx-auto flex items-center justify-center gap-2 py-3 disabled:opacity-50`}
+                                    >
+                                        {requesting ? 'Generando llave…' : 'Solicitar acceso en este dispositivo'}
+                                    </button>
+                                </>
+                            ) : (
+                                <>
+                                    <div className="p-4 rounded-xl bg-accent-50 dark:bg-accent-900/10 border border-accent-100 dark:border-accent-900/30">
+                                        <p className="text-sm font-semibold mb-1">Solicitud enviada</p>
+                                        <p className="text-xs text-black/70 dark:text-white/70">
+                                            Pide a un miembro con la bóveda desbloqueada que te apruebe en Familia. Cuando lo haga, toca el botón de abajo.
+                                        </p>
+                                    </div>
+                                    <div className="flex items-center gap-2 max-w-xs mx-auto text-sm text-black/70 dark:text-white/70 justify-center">
+                                        <input
+                                            type="checkbox"
+                                            id="keepUnlockedRequest"
+                                            checked={keepUnlocked}
+                                            onChange={(e) => setKeepUnlocked(e.target.checked)}
+                                            className="rounded border-gray-300 text-primary-600 focus:ring-primary-500 cursor-pointer"
+                                        />
+                                        <label htmlFor="keepUnlockedRequest" className="cursor-pointer">Mantener desbloqueado por 1 mes</label>
+                                    </div>
+                                    <button
+                                        onClick={handleRetryAfterApproval}
+                                        disabled={loading}
+                                        className="btn-primary w-full max-w-xs mx-auto flex items-center justify-center gap-2 py-3 disabled:opacity-50"
+                                    >
+                                        {loading ? 'Comprobando…' : <>Ya me aprobaron, desbloquear <ArrowRight size={18} /></>}
+                                    </button>
+                                </>
+                            )}
                         </div>
                     )}
                 </div>
