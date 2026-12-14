@@ -1,0 +1,17 @@
+{
+  "name": "FamFinance",
+  "short_name": "FamFinance",
+  "description": "Lista del súper y análisis de precios de la familia, con bóveda cifrada.",
+  "lang": "es",
+  "start_url": "/",
+  "scope": "/",
+  "display": "fullscreen",
+  "display_override": [
+    "fullscreen",
+    "standalone",
+    "minimal-ui"
+  ],
+  "orientation": "portrait",
+  "theme_color": "#4f46e5",
+  "background_color": "#f1f5f9"
+}
