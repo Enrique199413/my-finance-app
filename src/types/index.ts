@@ -49,6 +49,12 @@ export interface FamilyMember {
     photoURL?: string;
     role: 'owner' | 'member';
     publicKey?: string;
+    vaultAccessRequestedAt?: number; // Solicitud antigua (antes del acceso por dispositivo)
+    vaultDeviceRequest?: {
+        deviceId: string;
+        publicKey: string;
+        requestedAt: number;
+    };
     joinedAt: Date;
 }
 

@@ -2,11 +2,11 @@ import { useConfirm } from '../context/ConfirmContext';
 import { useState, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useFamily } from '../context/FamilyContext';
-import { Users, UserPlus, Copy, Check, ArrowRight, ShieldAlert, ShieldCheck, Trash2 } from 'lucide-react';
+import { Users, UserPlus, Copy, Check, ArrowRight, ShieldAlert, ShieldCheck, Trash2, KeyRound } from 'lucide-react';
 import toast from 'react-hot-toast';
-import { doc, getDoc, setDoc } from 'firebase/firestore';
+import { deleteField, doc, getDoc, setDoc, updateDoc } from 'firebase/firestore';
 import { db } from '../services/firebase';
-import { getMemoryVaultKey, wrapMasterKeyWithRSA } from '../services/crypto.service';
+import { getMemoryVaultKey, wrapMasterKeyWithRSA, createEscrowPayload, hasPinEscrow, type EscrowPayload } from '../services/crypto.service';
 import { useAuth } from '../context/AuthContext';
 
 export default function FamilyPage() {
@@ -22,25 +22,55 @@ export default function FamilyPage() {
 
     const isOwner = family?.ownerId === user?.uid;
 
-    const [escrowStatus, setEscrowStatus] = useState<Record<string, boolean>>({});
+    // 'ok': escrow válido verificado. 'none': verificado que no hay escrow.
+    // 'unknown': las reglas solo dejan leer el sobre propio, así que el de
+    // otro miembro no se puede verificar (no es un pendiente).
+    const [escrowStatus, setEscrowStatus] = useState<Record<string, 'ok' | 'none' | 'unknown'>>({});
+    // PIN propio: null = aún no se sabe, true/false según su escrow
+    const [ownHasPin, setOwnHasPin] = useState<boolean | null>(null);
+    const [showPinForm, setShowPinForm] = useState(false);
+    const [newPin, setNewPin] = useState('');
+    const [confirmPin, setConfirmPin] = useState('');
+    const [savingPin, setSavingPin] = useState(false);
 
-    // Check which members already have an escrow key
     useEffect(() => {
         if (!family) return;
         const checkEscrows = async () => {
-            const status: Record<string, boolean> = {};
+            const status: Record<string, 'ok' | 'none' | 'unknown'> = {};
             for (const m of members) {
-                if (!m.publicKey) continue; // no key yet
-                const docRef = doc(db, 'families', family.id, 'escrow', m.userId);
-                const snap = await getDoc(docRef);
-                status[m.userId] = snap.exists();
+                try {
+                    const snap = await getDoc(doc(db, 'families', family.id, 'escrow', m.userId));
+                    if (!snap.exists()) {
+                        status[m.userId] = 'none';
+                    } else {
+                        const data = snap.data();
+                        const hasEnvelope = !!data.rsaEncryptedKey
+                            || !!data.encryptedKey
+                            || !!data.salt || !!data.pinSalt
+                            || (data.rsaEnvelopes && Object.keys(data.rsaEnvelopes).length > 0);
+                        status[m.userId] = hasEnvelope ? 'ok' : 'none';
+                    }
+                } catch {
+                    status[m.userId] = 'unknown';
+                }
             }
             setEscrowStatus(status);
         };
         checkEscrows();
     }, [family, members]);
 
-    const handleApproveAccess = async (memberId: string, publicKey: string) => {
+    useEffect(() => {
+        if (!family || !user) return;
+        getDoc(doc(db, 'families', family.id, 'escrow', user.uid))
+            .then(snap => setOwnHasPin(snap.exists() && hasPinEscrow(snap.data() as EscrowPayload)))
+            .catch(() => setOwnHasPin(null));
+    }, [family, user]);
+
+    const handleApproveAccess = async (member: typeof members[number]) => {
+        const memberId = member.userId;
+        const deviceRequest = member.vaultDeviceRequest;
+        const publicKey = deviceRequest?.publicKey || member.publicKey;
+        if (!publicKey) return;
         const memoryKey = getMemoryVaultKey();
         if (!memoryKey) {
             toast.error("Debes tener la Bóveda desbloqueada en este dispositivo para aprobar miembros.");
@@ -52,17 +82,47 @@ export default function FamilyPage() {
             // Encrypt Master AES key with Member's RSA Public Key
             const envelopeKey = await wrapMasterKeyWithRSA(memoryKey, publicKey);
 
-            // Save to Escrow collection
-            await setDoc(doc(db, 'families', family!.id, 'escrow', memberId), {
-                encryptedKey: envelopeKey,
+            // Sobre por dispositivo: se suma al mapa sin pisar los sobres de
+            // los demás dispositivos ni un escrow PIN previo. Sin solicitud de
+            // dispositivo (miembro nuevo o solicitud antigua) va al campo
+            // heredado, como hasta ahora.
+            await setDoc(doc(db, 'families', family!.id, 'escrow', memberId), deviceRequest
+                ? { rsaEnvelopes: { [deviceRequest.deviceId]: envelopeKey } }
+                : { rsaEncryptedKey: envelopeKey }, { merge: true });
+
+            await updateDoc(doc(db, 'familyMembers', member.id), {
+                vaultDeviceRequest: deleteField(),
+                vaultAccessRequestedAt: deleteField(),
             });
 
             toast.success("Acceso concedido 🔒", { id: tid });
-            setEscrowStatus(prev => ({ ...prev, [memberId]: true }));
+            setEscrowStatus(prev => ({ ...prev, [memberId]: 'ok' }));
         } catch (e) {
             console.error("Error approving access", e);
             toast.error("Error al conceder acceso", { id: tid });
         }
+    };
+
+    const handleSavePin = async () => {
+        if (!family || !user) return;
+        if (newPin.length !== 6) { toast.error('El PIN debe tener 6 dígitos.'); return; }
+        if (newPin !== confirmPin) { toast.error('Los PIN no coinciden. Escríbelos de nuevo.'); setConfirmPin(''); return; }
+        const memoryKey = getMemoryVaultKey();
+        if (!memoryKey) { toast.error('La bóveda debe estar desbloqueada en este dispositivo para crear tu PIN.'); return; }
+        setSavingPin(true);
+        try {
+            const payload = await createEscrowPayload(memoryKey, newPin);
+            // Campos propios del PIN con merge: no se toca ningún sobre RSA
+            await setDoc(doc(db, 'families', family.id, 'escrow', user.uid),
+                { pinSalt: payload.salt, pinEncryptedKey: payload.encryptedKey }, { merge: true });
+            setOwnHasPin(true);
+            setShowPinForm(false);
+            toast.success('PIN guardado. Ya puedes entrar con él en previews y dispositivos nuevos.');
+        } catch (e) {
+            console.error('Error saving vault PIN', e);
+            toast.error('No se pudo guardar el PIN. Inténtalo de nuevo.');
+        }
+        setNewPin(''); setConfirmPin(''); setSavingPin(false);
     };
 
     const handleRemoveMember = async (memberId: string, memberName: string) => {
@@ -196,22 +256,40 @@ export default function FamilyPage() {
                                         {t(`family.${member.role}`)}
                                     </p>
                                 </div>
-                                {isOwner && family.isVaultEnabled && member.publicKey && !escrowStatus[member.userId] && (
-                                    <button
-                                        type="button"
-                                        onClick={() => handleApproveAccess(member.userId, member.publicKey!)}
-                                        className="btn-primary text-sm font-semibold !px-4 flex items-center gap-1.5 shrink-0 cursor-pointer"
-                                        title="Conceder acceso a Bóveda"
-                                    >
-                                        <ShieldCheck size={16} aria-hidden="true" /> Aprobar Bóveda
-                                    </button>
-                                )}
-                                {family.isVaultEnabled && (!member.publicKey) && (
+                                {family.isVaultEnabled && (() => {
+                                    const hasRequest = !!member.vaultDeviceRequest || !!member.vaultAccessRequestedAt;
+                                    const canApprove = hasRequest
+                                        ? !!(member.vaultDeviceRequest?.publicKey || member.publicKey)
+                                        : member.userId !== user?.uid && escrowStatus[member.userId] === 'none' && !!member.publicKey;
+                                    return canApprove ? (
+                                        <button
+                                            type="button"
+                                            onClick={() => handleApproveAccess(member)}
+                                            className="btn-primary text-sm font-semibold !px-4 flex items-center gap-1.5 shrink-0 cursor-pointer"
+                                            title="Conceder acceso a Bóveda en su dispositivo nuevo"
+                                        >
+                                            <ShieldCheck size={16} aria-hidden="true" /> Aprobar Bóveda
+                                        </button>
+                                    ) : null;
+                                })()}
+                                {family.isVaultEnabled && !member.publicKey && !member.vaultDeviceRequest && (
                                     <div className="text-xs font-medium text-amber-800 dark:text-warning-400 bg-warning-500/15 flex items-center gap-1.5 shrink-0 px-3 py-1.5 rounded-full" title="El usuario debe iniciar sesión para generar sus llaves de seguridad">
                                         <ShieldAlert size={14} aria-hidden="true" /> Pendiente de Ingreso
                                     </div>
                                 )}
-                                {family.isVaultEnabled && escrowStatus[member.userId] && (
+                                {family.isVaultEnabled && (member.vaultDeviceRequest || member.vaultAccessRequestedAt) && (
+                                    <div className="text-xs font-medium text-amber-800 dark:text-warning-400 bg-warning-500/15 flex items-center gap-1.5 shrink-0 px-3 py-1.5 rounded-full">
+                                        <ShieldAlert size={14} aria-hidden="true" /> Solicita acceso en un dispositivo nuevo
+                                    </div>
+                                )}
+                                {family.isVaultEnabled && !member.vaultDeviceRequest && !member.vaultAccessRequestedAt
+                                    && escrowStatus[member.userId] === 'none' && member.publicKey && member.userId !== user?.uid && (
+                                    <div className="text-xs font-medium text-amber-800 dark:text-warning-400 bg-warning-500/15 flex items-center gap-1.5 shrink-0 px-3 py-1.5 rounded-full">
+                                        <ShieldAlert size={14} aria-hidden="true" /> Esperando aprobación
+                                    </div>
+                                )}
+                                {family.isVaultEnabled && escrowStatus[member.userId] === 'ok'
+                                    && !member.vaultDeviceRequest && !member.vaultAccessRequestedAt && (
                                     <div className="text-xs font-medium text-accent-700 dark:text-accent-300 bg-accent-500/15 flex items-center gap-1.5 shrink-0 px-3 py-1.5 rounded-full">
                                         <ShieldCheck size={14} aria-hidden="true" /> Bóveda OK
                                     </div>
@@ -231,6 +309,45 @@ export default function FamilyPage() {
                         ))}
                     </div>
                 </div>
+
+                {family.isVaultEnabled && (
+                    <div className="card">
+                        <div className="flex items-center gap-3.5 mb-3">
+                            <div className="w-12 h-12 rounded-2xl gradient-primary flex items-center justify-center shrink-0 shadow-lg shadow-primary-500/25" aria-hidden="true">
+                                <KeyRound size={24} className="text-white" />
+                            </div>
+                            <h2 className="text-xl font-bold">PIN de la bóveda</h2>
+                        </div>
+                        <p className="text-sm text-black/70 dark:text-white/70 leading-relaxed mb-4">
+                            Tu PIN de 6 dígitos sirve para entrar en previews y dispositivos nuevos sin pedir aprobaciones, como antes. Cada miembro tiene el suyo.
+                            {ownHasPin ? ' Ya tienes uno creado; puedes cambiarlo cuando quieras.' : ' Todavía no tienes uno.'}
+                        </p>
+                        {!showPinForm ? (
+                            <button type="button" onClick={() => setShowPinForm(true)} className="btn-primary !min-h-12 px-6 cursor-pointer">
+                                {ownHasPin ? 'Cambiar PIN' : 'Crear PIN'}
+                            </button>
+                        ) : (
+                            <div className="space-y-3 max-w-xs">
+                                <input type="password" inputMode="numeric" maxLength={6} value={newPin}
+                                    onChange={(e) => setNewPin(e.target.value.replace(/\D/g, ''))}
+                                    placeholder="PIN nuevo (6 dígitos)" aria-label="PIN nuevo"
+                                    className="input-field !rounded-2xl text-center tracking-[0.4em] font-mono" autoComplete="new-password" />
+                                <input type="password" inputMode="numeric" maxLength={6} value={confirmPin}
+                                    onChange={(e) => setConfirmPin(e.target.value.replace(/\D/g, ''))}
+                                    placeholder="Repite el PIN" aria-label="Repite el PIN"
+                                    className="input-field !rounded-2xl text-center tracking-[0.4em] font-mono" autoComplete="new-password" />
+                                <div className="flex gap-3">
+                                    <button type="button" onClick={() => { setShowPinForm(false); setNewPin(''); setConfirmPin(''); }}
+                                        className="btn-secondary flex-1 !min-h-12 cursor-pointer">Cancelar</button>
+                                    <button type="button" onClick={handleSavePin} disabled={savingPin || newPin.length !== 6 || confirmPin.length !== 6}
+                                        className="btn-primary flex-1 !min-h-12 cursor-pointer disabled:opacity-50">
+                                        {savingPin ? 'Guardando…' : 'Guardar PIN'}
+                                    </button>
+                                </div>
+                            </div>
+                        )}
+                    </div>
+                )}
             </div>
         );
     }
