@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid } from 'recharts';
 import type { ShoppingList, ShoppingListItem } from '../../types';
 import { getItemsForListsOnce, updateShoppingListItem } from '../../services/shopping.service';
-import { Search, Loader2, TrendingUp, TrendingDown, Clock, Edit2, Check, X, Tag, ShoppingCart, List, ArrowLeft } from 'lucide-react';
+import { Search, Loader2, TrendingUp, TrendingDown, Clock, Edit2, Check, X, Tag, ShoppingCart, List, ArrowLeft, Receipt, Package } from 'lucide-react';
 import { format } from 'date-fns';
 import { es, enUS } from 'date-fns/locale';
 import toast from 'react-hot-toast';
@@ -19,7 +19,7 @@ export const PriceAnalysis: React.FC<PriceAnalysisProps> = ({ familyId, complete
 
     const [loading, setLoading] = useState(true);
     const [items, setItems] = useState<ShoppingListItem[]>([]);
-    
+
     const [searchQuery, setSearchQuery] = useState('');
     const [selectedProductName, setSelectedProductName] = useState<string | null>(null);
 
@@ -77,6 +77,38 @@ export const PriceAnalysis: React.FC<PriceAnalysisProps> = ({ familyId, complete
     const mostBought = productStats.filter(p => p.count > 1).slice(0, 5);
     const boughtOnce = productStats.filter(p => p.count === 1).slice(0, 5);
 
+    // Resumen del historial (solo sumas de datos ya cargados)
+    const totalSpent = items.reduce((sum, item) => sum + (item.amount || 0), 0);
+
+    // Mayor subida / bajada: primer precio registrado contra el último
+    const priceChanges = useMemo(() => {
+        const listDate = (item: ShoppingListItem) => {
+            const list = completedLists.find(l => l.id === item.listId);
+            return (list?.completedAt || item.createdAt).getTime();
+        };
+        return productStats
+            .map(p => {
+                const priced = p.items
+                    .filter(i => (i.unitPrice || 0) > 0)
+                    .sort((a, b) => listDate(a) - listDate(b));
+                if (priced.length < 2) return null;
+                const first = priced[0].unitPrice || 0;
+                const last = priced[priced.length - 1].unitPrice || 0;
+                if (first === last) return null;
+                return {
+                    name: p.originalName,
+                    first,
+                    last,
+                    percent: ((last - first) / first) * 100,
+                };
+            })
+            .filter((c): c is NonNullable<typeof c> => c !== null)
+            .sort((a, b) => Math.abs(b.percent) - Math.abs(a.percent));
+    }, [productStats, completedLists]);
+
+    const biggestRises = priceChanges.filter(c => c.percent > 0).slice(0, 5);
+    const biggestDrops = priceChanges.filter(c => c.percent < 0).slice(0, 5);
+
     // Selected Product Logic
     const selectedGroup = useMemo(() => {
         if (!selectedProductName) return null;
@@ -99,7 +131,7 @@ export const PriceAnalysis: React.FC<PriceAnalysisProps> = ({ familyId, complete
                 storeName: list?.storeName || 'Súper'
             };
         }).sort((a, b) => a.timestamp - b.timestamp);
-        
+
         return data.map(d => ({
             ...d,
             displayDate: format(d.date, 'dd MMM yyyy', { locale: dateLocale }),
@@ -121,14 +153,12 @@ export const PriceAnalysis: React.FC<PriceAnalysisProps> = ({ familyId, complete
         setSavingItem(true);
         try {
             await updateShoppingListItem(familyId, item.listId, item.id, { name: editingName.trim() });
-            
+
             // Update local state directly so we don't have to refetch all
             setItems(prev => prev.map(i => i.id === item.id ? { ...i, name: editingName.trim() } : i));
-            
-            // If the name changed so much it doesn't match the current group, we might want to clear selection or keep it
-            // For now, if they change the name, they might want to stay on the newly named product
+
             setSelectedProductName(editingName.trim());
-            
+
             toast.success("Nombre actualizado");
             setEditingItemId(null);
         } catch (e) {
@@ -139,11 +169,16 @@ export const PriceAnalysis: React.FC<PriceAnalysisProps> = ({ familyId, complete
         }
     };
 
+    const selectProduct = (name: string) => {
+        setSelectedProductName(name);
+        setSearchQuery(name);
+    };
+
     // Derived Stats
     let avgPrice = 0;
     let minPrice = 0;
     let maxPrice = 0;
-    
+
     if (chartData.length > 0) {
         const prices = chartData.map(d => d.price).filter(p => p > 0);
         if (prices.length > 0) {
@@ -155,7 +190,7 @@ export const PriceAnalysis: React.FC<PriceAnalysisProps> = ({ familyId, complete
 
     if (loading) {
         return (
-            <div className="flex flex-col items-center justify-center py-20 text-black/50 dark:text-white/50">
+            <div className="flex flex-col items-center justify-center py-20 text-black/60 dark:text-white/60">
                 <Loader2 size={32} className="animate-spin mb-4 text-primary-500" />
                 <p>Analizando historial de despensas...</p>
             </div>
@@ -164,21 +199,49 @@ export const PriceAnalysis: React.FC<PriceAnalysisProps> = ({ familyId, complete
 
     if (completedLists.length === 0) {
         return (
-            <div className="card flex flex-col items-center text-center py-12">
-                <ShoppingCart size={48} className="text-black/20 dark:text-white/20 mb-4" />
-                <h3 className="text-lg font-semibold mb-2">No hay historial disponible</h3>
-                <p className="text-black/60 dark:text-white/60">
-                    Completa listas de compras (súper) para empezar a analizar la evolución de los precios de tus productos.
+            <div className="card flex flex-col items-center text-center py-14 px-6">
+                <ShoppingCart size={52} className="text-black/25 dark:text-white/25 mb-4" />
+                <h3 className="text-xl font-bold mb-2">Aún no hay historial</h3>
+                <p className="text-black/60 dark:text-white/60 max-w-md">
+                    Cuando completes tu primera lista del súper, aquí verás cómo evolucionan los precios de tus productos.
                 </p>
             </div>
         );
     }
 
+    const searchResults = searchQuery && !selectedProductName
+        ? productStats.filter(p => normalize(p.originalName).includes(normalize(searchQuery)))
+        : [];
+
     return (
         <div className="space-y-6 animate-fade-in">
+            {/* Resumen */}
+            {!selectedProductName && (
+                <div className="grid grid-cols-3 gap-3 sm:gap-4">
+                    <div className="card !p-4 sm:!p-5">
+                        <p className="text-[11px] sm:text-xs font-semibold uppercase tracking-wider text-black/55 dark:text-white/55 flex items-center gap-1.5">
+                            <Receipt size={14} className="text-primary-500" /> Gastado
+                        </p>
+                        <p className="text-lg sm:text-2xl font-bold mt-1 truncate">{formatCurrency(totalSpent)}</p>
+                    </div>
+                    <div className="card !p-4 sm:!p-5">
+                        <p className="text-[11px] sm:text-xs font-semibold uppercase tracking-wider text-black/55 dark:text-white/55 flex items-center gap-1.5">
+                            <ShoppingCart size={14} className="text-accent-500" /> Compras
+                        </p>
+                        <p className="text-lg sm:text-2xl font-bold mt-1">{completedLists.length}</p>
+                    </div>
+                    <div className="card !p-4 sm:!p-5">
+                        <p className="text-[11px] sm:text-xs font-semibold uppercase tracking-wider text-black/55 dark:text-white/55 flex items-center gap-1.5">
+                            <Package size={14} className="text-primary-500" /> Productos
+                        </p>
+                        <p className="text-lg sm:text-2xl font-bold mt-1">{productStats.length}</p>
+                    </div>
+                </div>
+            )}
+
             {/* Search */}
             <div className="relative">
-                <Search className="absolute left-4 top-1/2 -translate-y-1/2 text-black/40" size={20} />
+                <Search className="absolute left-5 top-1/2 -translate-y-1/2 text-black/45 dark:text-white/45" size={20} />
                 <input
                     type="text"
                     value={searchQuery}
@@ -187,31 +250,26 @@ export const PriceAnalysis: React.FC<PriceAnalysisProps> = ({ familyId, complete
                         setSelectedProductName(null); // Clear selection when typing
                     }}
                     placeholder="Busca un producto para analizar su precio..."
-                    className="input-field !pl-11 !py-3 w-full text-lg shadow-sm"
+                    className="input-field !pl-12 !py-3.5 !rounded-full w-full text-base sm:text-lg"
                 />
-                
+
                 {/* Search Results Dropdown */}
                 {searchQuery && !selectedProductName && (
-                    <div className="absolute top-full mt-2 w-full glass shadow-xl rounded-xl shadow-xl border border-gray-100 dark:border-gray-700 z-20 max-h-60 overflow-y-auto">
-                        {productStats
-                            .filter(p => normalize(p.originalName).includes(normalize(searchQuery)))
-                            .map((p, idx) => (
-                                <button
-                                    key={idx}
-                                    onClick={() => {
-                                        setSelectedProductName(p.originalName);
-                                        setSearchQuery(p.originalName);
-                                    }}
-                                    className="w-full text-left px-4 py-3 hover:bg-gray-50 dark:hover:bg-white/5 transition-colors border-b border-gray-100 dark:border-white/5 last:border-0 flex justify-between items-center"
-                                >
-                                    <span className="font-medium">{p.originalName}</span>
-                                    <span className="text-xs text-black/50 dark:text-white/50 bg-black/5 dark:bg-white/10 px-2 py-1 rounded-md">
-                                        Comprado {p.count} veces
-                                    </span>
-                                </button>
-                            ))}
-                        {productStats.filter(p => normalize(p.originalName).includes(normalize(searchQuery))).length === 0 && (
-                            <div className="px-4 py-3 text-black/50 dark:text-white/50 text-sm">
+                    <div className="absolute top-full mt-2 w-full glass-strong rounded-3xl z-20 max-h-72 overflow-y-auto animate-scale-in">
+                        {searchResults.map((p) => (
+                            <button
+                                key={p.originalName}
+                                onClick={() => selectProduct(p.originalName)}
+                                className="w-full text-left px-5 py-3.5 hover:bg-white/50 dark:hover:bg-white/10 transition-colors flex justify-between items-center gap-3 cursor-pointer"
+                            >
+                                <span className="font-medium truncate">{p.originalName}</span>
+                                <span className="text-xs shrink-0 text-black/60 dark:text-white/60 bg-black/5 dark:bg-white/10 px-2.5 py-1 rounded-full">
+                                    Comprado {p.count} {p.count === 1 ? 'vez' : 'veces'}
+                                </span>
+                            </button>
+                        ))}
+                        {searchResults.length === 0 && (
+                            <div className="px-5 py-4 text-black/60 dark:text-white/60 text-sm">
                                 No se encontraron productos con ese nombre.
                             </div>
                         )}
@@ -219,75 +277,139 @@ export const PriceAnalysis: React.FC<PriceAnalysisProps> = ({ familyId, complete
                 )}
             </div>
 
-            {/* Quick Discover (if no product is selected) */}
-            {!selectedProductName && !searchQuery && (
+            {/* Subidas y bajadas */}
+            {!selectedProductName && !searchQuery && (biggestRises.length > 0 || biggestDrops.length > 0) && (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    <div className="card bg-gradient-to-br from-primary-50 to-transparent dark:from-primary-900/20 border-primary-100 dark:border-primary-900/30">
-                        <h3 className="font-semibold text-primary-700 dark:text-primary-400 mb-4 flex items-center gap-2">
+                    <div className="card !p-5">
+                        <h3 className="font-bold text-danger-600 dark:text-danger-400 mb-3 flex items-center gap-2">
                             <TrendingUp size={18} />
-                            Productos más comprados
+                            Mayor subida
                         </h3>
-                        <div className="space-y-2">
-                            {mostBought.map((p, idx) => (
-                                <button
-                                    key={idx}
-                                    onClick={() => {
-                                        setSelectedProductName(p.originalName);
-                                        setSearchQuery(p.originalName);
-                                    }}
-                                    className="w-full text-left p-2 rounded-lg hover:bg-white/50 dark:hover:bg-black/20 transition-colors flex justify-between items-center"
-                                >
-                                    <span className="font-medium text-sm">{p.originalName}</span>
-                                    <span className="text-xs font-semibold bg-primary-100 dark:bg-primary-900/50 text-primary-700 dark:text-primary-300 px-2 py-1 rounded-lg">
-                                        x{p.count}
-                                    </span>
-                                </button>
-                            ))}
-                        </div>
+                        {biggestRises.length === 0 ? (
+                            <p className="text-sm text-black/60 dark:text-white/60 py-2">Ningún producto ha subido de precio. 🎉</p>
+                        ) : (
+                            <div className="space-y-1">
+                                {biggestRises.map((c) => (
+                                    <button
+                                        key={c.name}
+                                        onClick={() => selectProduct(c.name)}
+                                        className="w-full text-left px-3 py-2.5 rounded-2xl hover:bg-white/50 dark:hover:bg-white/10 transition-colors flex items-center justify-between gap-3 cursor-pointer"
+                                    >
+                                        <span className="min-w-0">
+                                            <span className="block font-medium truncate">{c.name}</span>
+                                            <span className="block text-xs text-black/55 dark:text-white/55">
+                                                {formatCurrency(c.first)} → {formatCurrency(c.last)}
+                                            </span>
+                                        </span>
+                                        <span className="shrink-0 font-bold text-danger-500">▲ {c.percent.toFixed(0)}%</span>
+                                    </button>
+                                ))}
+                            </div>
+                        )}
                     </div>
-                    
-                    <div className="card bg-gradient-to-br from-accent-50 to-transparent dark:from-accent-900/20 border-accent-100 dark:border-accent-900/30">
-                        <h3 className="font-semibold text-accent-700 dark:text-accent-400 mb-4 flex items-center gap-2">
-                            <Tag size={18} />
-                            Comprados una sola vez
+
+                    <div className="card !p-5">
+                        <h3 className="font-bold text-accent-600 dark:text-accent-400 mb-3 flex items-center gap-2">
+                            <TrendingDown size={18} />
+                            Mayor bajada
                         </h3>
-                        <div className="space-y-2">
-                            {boughtOnce.map((p, idx) => (
-                                <button
-                                    key={idx}
-                                    onClick={() => {
-                                        setSelectedProductName(p.originalName);
-                                        setSearchQuery(p.originalName);
-                                    }}
-                                    className="w-full text-left p-2 rounded-lg hover:bg-white/50 dark:hover:bg-black/20 transition-colors flex justify-between items-center"
-                                >
-                                    <span className="font-medium text-sm">{p.originalName}</span>
-                                </button>
-                            ))}
-                        </div>
+                        {biggestDrops.length === 0 ? (
+                            <p className="text-sm text-black/60 dark:text-white/60 py-2">Ningún producto ha bajado de precio todavía.</p>
+                        ) : (
+                            <div className="space-y-1">
+                                {biggestDrops.map((c) => (
+                                    <button
+                                        key={c.name}
+                                        onClick={() => selectProduct(c.name)}
+                                        className="w-full text-left px-3 py-2.5 rounded-2xl hover:bg-white/50 dark:hover:bg-white/10 transition-colors flex items-center justify-between gap-3 cursor-pointer"
+                                    >
+                                        <span className="min-w-0">
+                                            <span className="block font-medium truncate">{c.name}</span>
+                                            <span className="block text-xs text-black/55 dark:text-white/55">
+                                                {formatCurrency(c.first)} → {formatCurrency(c.last)}
+                                            </span>
+                                        </span>
+                                        <span className="shrink-0 font-bold text-accent-600 dark:text-accent-400">▼ {Math.abs(c.percent).toFixed(0)}%</span>
+                                    </button>
+                                ))}
+                            </div>
+                        )}
                     </div>
                 </div>
             )}
-            
+
+            {/* Quick Discover (if no product is selected) */}
             {!selectedProductName && !searchQuery && (
-                <div className="card border-gray-200 dark:border-white/10 mt-6">
-                    <h3 className="font-semibold mb-4 px-4 pt-4 flex items-center gap-2">
-                        <List size={18} />
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div className="card !p-5">
+                        <h3 className="font-bold text-primary-600 dark:text-primary-400 mb-3 flex items-center gap-2">
+                            <TrendingUp size={18} />
+                            Productos más comprados
+                        </h3>
+                        {mostBought.length === 0 ? (
+                            <p className="text-sm text-black/60 dark:text-white/60 py-2">
+                                Cuando repitas productos en tus listas, aquí verás tus básicos.
+                            </p>
+                        ) : (
+                            <div className="space-y-1">
+                                {mostBought.map((p) => (
+                                    <button
+                                        key={p.originalName}
+                                        onClick={() => selectProduct(p.originalName)}
+                                        className="w-full text-left px-3 py-2.5 rounded-2xl hover:bg-white/50 dark:hover:bg-white/10 transition-colors flex justify-between items-center gap-3 cursor-pointer"
+                                    >
+                                        <span className="font-medium truncate">{p.originalName}</span>
+                                        <span className="text-xs font-bold shrink-0 bg-primary-500/15 text-primary-600 dark:text-primary-300 px-2.5 py-1 rounded-full">
+                                            x{p.count}
+                                        </span>
+                                    </button>
+                                ))}
+                            </div>
+                        )}
+                    </div>
+
+                    <div className="card !p-5">
+                        <h3 className="font-bold text-accent-600 dark:text-accent-400 mb-3 flex items-center gap-2">
+                            <Tag size={18} />
+                            Comprados una sola vez
+                        </h3>
+                        {boughtOnce.length === 0 ? (
+                            <p className="text-sm text-black/60 dark:text-white/60 py-2">
+                                Todo lo que compras ya lo has repetido al menos una vez.
+                            </p>
+                        ) : (
+                            <div className="space-y-1">
+                                {boughtOnce.map((p) => (
+                                    <button
+                                        key={p.originalName}
+                                        onClick={() => selectProduct(p.originalName)}
+                                        className="w-full text-left px-3 py-2.5 rounded-2xl hover:bg-white/50 dark:hover:bg-white/10 transition-colors cursor-pointer"
+                                    >
+                                        <span className="font-medium truncate block">{p.originalName}</span>
+                                    </button>
+                                ))}
+                            </div>
+                        )}
+                    </div>
+                </div>
+            )}
+
+            {!selectedProductName && !searchQuery && (
+                <div className="card !p-5">
+                    <h3 className="font-bold mb-4 flex items-center gap-2">
+                        <List size={18} className="text-primary-500" />
                         Todos los productos ({productStats.length})
                     </h3>
-                    <div className="flex flex-wrap gap-2 px-4 pb-4 max-h-[300px] overflow-y-auto">
-                        {productStats.map((p, idx) => (
+                    <div className="flex flex-wrap gap-2 max-h-[300px] overflow-y-auto">
+                        {productStats.map((p) => (
                             <button
-                                key={idx}
-                                onClick={() => {
-                                    setSelectedProductName(p.originalName);
-                                    setSearchQuery(p.originalName);
-                                }}
-                                className="text-sm px-3 py-1.5 rounded-full bg-gray-100 dark:bg-white/10 hover:bg-gray-200 dark:hover:bg-white/20 transition-colors flex items-center gap-2"
+                                key={p.originalName}
+                                onClick={() => selectProduct(p.originalName)}
+                                className="text-sm px-3.5 py-2 rounded-full bg-white/50 dark:bg-white/10 hover:bg-white/80 dark:hover:bg-white/20 border border-white/50 dark:border-white/10 transition-colors flex items-center gap-2 cursor-pointer"
                             >
                                 <span>{p.originalName}</span>
                                 {p.count > 1 && (
-                                    <span className="text-[10px] font-bold bg-white dark:bg-black/20 px-1.5 rounded-md text-black/50 dark:text-white/50">
+                                    <span className="text-[10px] font-bold bg-primary-500/15 px-1.5 py-0.5 rounded-md text-primary-600 dark:text-primary-300">
                                         {p.count}
                                     </span>
                                 )}
@@ -299,145 +421,162 @@ export const PriceAnalysis: React.FC<PriceAnalysisProps> = ({ familyId, complete
 
             {/* Selected Product Analysis */}
             {selectedProductName && selectedGroup && (
-                <div className="space-y-6 animate-scale-in">
-                    
+                <div className="space-y-5 animate-scale-in">
+
                     <div className="flex items-center gap-2">
-                        <button 
+                        <button
                             onClick={() => {
                                 setSelectedProductName(null);
                                 setSearchQuery('');
                             }}
-                            className="p-2 -ml-2 rounded-lg hover:bg-gray-100 dark:hover:bg-white/10 transition-colors text-black/60 dark:text-white/60 active:scale-95 flex items-center gap-2"
+                            className="p-2 -ml-2 rounded-full hover:bg-white/50 dark:hover:bg-white/10 transition-colors text-black/70 dark:text-white/70 active:scale-95 flex items-center gap-1.5 cursor-pointer"
                         >
                             <ArrowLeft size={20} />
                             <span className="font-semibold text-sm">Volver</span>
                         </button>
-                        <h2 className="text-xl font-bold ml-2 border-l border-gray-200 dark:border-white/10 pl-4">{selectedGroup.originalName}</h2>
+                        <h2 className="text-2xl font-bold ml-1 truncate">{selectedGroup.originalName}</h2>
                     </div>
-                    
+
                     {/* Stats Header */}
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                        <div className="card p-4">
-                            <p className="text-xs text-black/50 dark:text-white/50 uppercase tracking-wider mb-1 font-semibold">Precio Promedio</p>
-                            <p className="text-xl font-bold">{formatCurrency(avgPrice)}</p>
+                    <div className="grid grid-cols-3 gap-3 sm:gap-4">
+                        <div className="card !p-4 sm:!p-5">
+                            <p className="text-[11px] sm:text-xs font-semibold uppercase tracking-wider text-black/55 dark:text-white/55 mb-1">Precio promedio</p>
+                            <p className="text-lg sm:text-2xl font-bold truncate">{formatCurrency(avgPrice)}</p>
                         </div>
-                        <div className="card p-4 bg-success-50 dark:bg-success-900/20 border border-success-100 dark:border-success-900/30">
-                            <p className="text-xs text-success-600 dark:text-success-400 uppercase tracking-wider mb-1 font-semibold flex items-center gap-1">
-                                <TrendingDown size={14} /> Mejor Precio
+                        <div className="card !p-4 sm:!p-5">
+                            <p className="text-[11px] sm:text-xs font-semibold uppercase tracking-wider text-accent-600 dark:text-accent-400 mb-1 flex items-center gap-1">
+                                <TrendingDown size={14} /> Mejor precio
                             </p>
-                            <p className="text-xl font-bold text-success-700 dark:text-success-300">{formatCurrency(minPrice)}</p>
+                            <p className="text-lg sm:text-2xl font-bold text-accent-600 dark:text-accent-400 truncate">{formatCurrency(minPrice)}</p>
                         </div>
-                        <div className="card p-4 bg-danger-50 dark:bg-danger-900/20 border border-danger-100 dark:border-danger-900/30">
-                            <p className="text-xs text-danger-600 dark:text-danger-400 uppercase tracking-wider mb-1 font-semibold flex items-center gap-1">
-                                <TrendingUp size={14} /> Precio Más Alto
+                        <div className="card !p-4 sm:!p-5">
+                            <p className="text-[11px] sm:text-xs font-semibold uppercase tracking-wider text-danger-600 dark:text-danger-400 mb-1 flex items-center gap-1">
+                                <TrendingUp size={14} /> Más alto
                             </p>
-                            <p className="text-xl font-bold text-danger-700 dark:text-danger-300">{formatCurrency(maxPrice)}</p>
+                            <p className="text-lg sm:text-2xl font-bold text-danger-500 truncate">{formatCurrency(maxPrice)}</p>
                         </div>
                     </div>
 
                     {/* Chart */}
-                    <div className="card p-2 sm:p-4">
-                        <h3 className="font-semibold text-lg px-2 mb-4">Evolución de Precio</h3>
-                        <div className="h-[250px] sm:h-[300px] w-full">
-                            <ResponsiveContainer width="100%" height="100%">
-                                <LineChart data={chartData} margin={{ top: 5, right: 20, left: 0, bottom: 5 }}>
-                                    <CartesianGrid strokeDasharray="3 3" opacity={0.2} vertical={false} />
-                                    <XAxis 
-                                        dataKey="displayDate" 
-                                        tick={{ fontSize: 10 }}
-                                        tickMargin={10}
-                                        minTickGap={20}
-                                        stroke="currentColor" 
-                                        opacity={0.5} 
-                                    />
-                                    <YAxis 
-                                        tick={{ fontSize: 10 }}
-                                        tickFormatter={(val) => `$${val}`}
-                                        width={40}
-                                        stroke="currentColor" 
-                                        opacity={0.5} 
-                                    />
-                                    <Tooltip 
-                                        contentStyle={{ borderRadius: '12px', border: 'none', boxShadow: '0 4px 6px -1px rgb(0 0 0 / 0.1)', backgroundColor: 'var(--tw-colors-white)' }}
-                                        formatter={(value: any) => [formatCurrency(Number(value)), 'Precio']}
-                                        labelStyle={{ color: '#000', fontWeight: 'bold', marginBottom: '4px' }}
-                                    />
-                                    <Line 
-                                        type="monotone" 
-                                        dataKey="price" 
-                                        stroke="#0284c7" 
-                                        strokeWidth={3}
-                                        activeDot={{ r: 6, fill: '#0284c7', stroke: '#fff', strokeWidth: 2 }} 
-                                    />
-                                </LineChart>
-                            </ResponsiveContainer>
-                        </div>
+                    <div className="card !p-4 sm:!p-5">
+                        <h3 className="font-bold text-lg mb-4">Evolución de precio</h3>
+                        {chartData.filter(d => d.price > 0).length < 2 ? (
+                            <p className="text-sm text-black/60 dark:text-white/60 py-8 text-center">
+                                Solo hay un precio registrado de este producto. Cuando lo compres otra vez, aquí verás su evolución.
+                            </p>
+                        ) : (
+                            <div className="h-[260px] sm:h-[320px] w-full text-black/60 dark:text-white/60">
+                                <ResponsiveContainer width="100%" height="100%">
+                                    <LineChart data={chartData} margin={{ top: 8, right: 16, left: 0, bottom: 5 }}>
+                                        <CartesianGrid strokeDasharray="3 3" opacity={0.25} vertical={false} />
+                                        <XAxis
+                                            dataKey="displayDate"
+                                            tick={{ fontSize: 11, fill: 'currentColor' }}
+                                            tickMargin={10}
+                                            minTickGap={24}
+                                            stroke="currentColor"
+                                            opacity={0.6}
+                                        />
+                                        <YAxis
+                                            tick={{ fontSize: 11, fill: 'currentColor' }}
+                                            tickFormatter={(val: number) => formatCurrency(val)}
+                                            width={64}
+                                            stroke="currentColor"
+                                            opacity={0.6}
+                                            domain={['auto', 'auto']}
+                                        />
+                                        <Tooltip
+                                            contentStyle={{
+                                                borderRadius: '16px',
+                                                border: '1px solid rgba(255,255,255,0.4)',
+                                                boxShadow: '0 8px 32px rgba(49,46,129,0.18)',
+                                                backgroundColor: 'rgba(255,255,255,0.92)',
+                                                color: '#0f0d2e',
+                                            }}
+                                            formatter={(value: any) => [formatCurrency(Number(value)), 'Precio']}
+                                            labelStyle={{ color: '#0f0d2e', fontWeight: 'bold', marginBottom: '4px' }}
+                                        />
+                                        <Line
+                                            type="monotone"
+                                            dataKey="price"
+                                            stroke="#6366f1"
+                                            strokeWidth={3}
+                                            dot={{ r: 4, fill: '#10b981', stroke: '#fff', strokeWidth: 2 }}
+                                            activeDot={{ r: 7, fill: '#6366f1', stroke: '#fff', strokeWidth: 2 }}
+                                        />
+                                    </LineChart>
+                                </ResponsiveContainer>
+                            </div>
+                        )}
                     </div>
 
                     {/* Historical List & Typo Fixer */}
-                    <div className="card overflow-hidden">
-                        <div className="p-4 border-b border-gray-100 dark:border-white/5 bg-gray-50/50 dark:bg-white/5">
-                            <h3 className="font-semibold flex items-center gap-2">
-                                <Clock size={18} className="text-black/50 dark:text-white/50" />
-                                Historial de Compras
+                    <div className="card !p-0 overflow-hidden">
+                        <div className="px-5 pt-5 pb-3">
+                            <h3 className="font-bold flex items-center gap-2">
+                                <Clock size={18} className="text-primary-500" />
+                                Historial de compras
                             </h3>
-                            <p className="text-xs text-black/50 dark:text-white/50 mt-1">
+                            <p className="text-xs text-black/55 dark:text-white/55 mt-1">
                                 Si un producto se agrupó mal por error tipográfico (ej. "tomate chrry"), pulsa el lápiz para corregirlo.
                             </p>
                         </div>
-                        <div className="divide-y divide-gray-100 dark:divide-white/5">
+                        <div className="px-2 pb-2">
                             {chartData.map((d, i) => {
                                 const isEditing = editingItemId === d.id;
                                 return (
-                                    <div key={d.id + i} className="p-4 hover:bg-gray-50 dark:hover:bg-white/5 transition-colors flex items-center justify-between group">
-                                        <div className="flex-1 min-w-0 mr-4">
+                                    <div key={d.id + i} className="px-3 py-3.5 rounded-2xl hover:bg-white/50 dark:hover:bg-white/5 transition-colors flex items-center justify-between gap-3 group">
+                                        <div className="flex-1 min-w-0">
                                             {isEditing ? (
                                                 <div className="flex items-center gap-2">
                                                     <input
                                                         type="text"
                                                         value={editingName}
                                                         onChange={(e) => setEditingName(e.target.value)}
-                                                        className="input-field py-1 px-2 text-sm w-full max-w-[150px] sm:max-w-[200px]"
+                                                        className="input-field !py-2 !px-3 text-sm w-full max-w-[200px]"
                                                         autoFocus
                                                     />
-                                                    <button 
+                                                    <button
                                                         onClick={() => handleEditSave(d as ShoppingListItem)}
                                                         disabled={savingItem}
-                                                        className="p-2 sm:p-1.5 rounded-lg bg-success-100 text-success-600 hover:bg-success-200 transition-colors active:scale-95"
+                                                        className="p-2 rounded-full bg-accent-500/15 text-accent-600 dark:text-accent-400 hover:bg-accent-500/25 transition-colors active:scale-95 cursor-pointer"
+                                                        aria-label="Guardar nombre"
                                                     >
                                                         {savingItem ? <Loader2 size={16} className="animate-spin" /> : <Check size={16} />}
                                                     </button>
-                                                    <button 
+                                                    <button
                                                         onClick={() => setEditingItemId(null)}
                                                         disabled={savingItem}
-                                                        className="p-2 sm:p-1.5 rounded-lg bg-gray-200 text-black/60 hover:bg-gray-300 transition-colors active:scale-95"
+                                                        className="p-2 rounded-full bg-black/5 dark:bg-white/10 text-black/60 dark:text-white/60 hover:bg-black/10 dark:hover:bg-white/20 transition-colors active:scale-95 cursor-pointer"
+                                                        aria-label="Cancelar"
                                                     >
                                                         <X size={16} />
                                                     </button>
                                                 </div>
                                             ) : (
                                                 <div className="flex items-center gap-2">
-                                                    <p className="font-medium text-sm truncate">{d.name}</p>
-                                                    <button 
+                                                    <p className="font-medium truncate">{d.name}</p>
+                                                    <button
                                                         onClick={() => {
                                                             setEditingItemId(d.id);
                                                             setEditingName(d.name);
                                                         }}
-                                                        className="opacity-100 sm:opacity-0 sm:group-hover:opacity-100 p-1.5 rounded-lg hover:bg-gray-200 dark:hover:bg-white/10 transition-all text-black/40 active:scale-95"
+                                                        className="opacity-100 sm:opacity-0 sm:group-hover:opacity-100 p-1.5 rounded-full hover:bg-black/5 dark:hover:bg-white/10 transition-all text-black/45 dark:text-white/45 active:scale-95 cursor-pointer shrink-0"
+                                                        aria-label="Corregir nombre"
                                                     >
                                                         <Edit2 size={14} />
                                                     </button>
                                                 </div>
                                             )}
-                                            <p className="text-xs text-black/50 dark:text-white/50 flex items-center gap-1 mt-0.5">
-                                                {d.displayDate} <span className="w-1 h-1 rounded-full bg-black/20 dark:bg-white/20 inline-block"></span> {d.storeName}
+                                            <p className="text-xs text-black/55 dark:text-white/55 flex items-center gap-1.5 mt-0.5">
+                                                {d.displayDate} <span className="w-1 h-1 rounded-full bg-black/25 dark:bg-white/25 inline-block"></span> {d.storeName}
                                             </p>
                                         </div>
                                         <div className="text-right shrink-0">
-                                            <p className="font-semibold text-primary-600 dark:text-primary-400">
+                                            <p className="font-bold text-primary-600 dark:text-primary-400">
                                                 {formatCurrency(d.price)}
                                             </p>
-                                            <p className="text-xs text-black/50 dark:text-white/50">
+                                            <p className="text-xs text-black/55 dark:text-white/55">
                                                 {d.quantity} {d.unit}
                                             </p>
                                         </div>
