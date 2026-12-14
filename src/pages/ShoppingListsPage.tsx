@@ -736,7 +736,7 @@ export default function ShoppingListsPage() {
                             animate={{ opacity: 1 }}
                             exit={{ opacity: 0 }}
                             onClick={cancelInlineEdit}
-                            className="fixed inset-0 z-50 bg-black/40"
+                            className="fixed inset-0 z-50 bg-black/40 backdrop-blur-md"
                         />
                         <motion.div
                             key="sheet"
@@ -955,7 +955,7 @@ export default function ShoppingListsPage() {
 
             {/* Welcome Wizard Modal */}
             {showWelcomeWizard && (
-                <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 animate-fade-in">
+                <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backdrop-blur-md animate-fade-in">
                     <div className="glass-strong rounded-[2rem] w-full max-w-sm text-center p-6 space-y-4">
                         <div className="w-16 h-16 bg-primary-100 dark:bg-primary-800/50 text-primary-600 dark:text-primary-400 rounded-full flex items-center justify-center mx-auto mb-2">
                             <ShoppingCart size={32} />
@@ -996,7 +996,7 @@ export default function ShoppingListsPage() {
 
             {/* Aviso: productos comprados sin precio */}
             {showZeroPriceSheet && activeList && (
-                <div className="fixed inset-0 z-40 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/40 animate-fade-in">
+                <div className="fixed inset-0 z-40 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/40 backdrop-blur-md animate-fade-in">
                     <div className="glass-strong rounded-t-[2rem] sm:rounded-[2rem] w-full sm:max-w-md max-h-[92dvh] overflow-y-auto p-6 pb-8">
                         <div className="flex items-start justify-between gap-3">
                             <h3 className="text-xl font-bold">Faltan precios</h3>
@@ -1058,7 +1058,7 @@ export default function ShoppingListsPage() {
 
             {/* Checkout Modal */}
             {showCheckoutModal && activeList && (
-                <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 animate-fade-in">
+                <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backdrop-blur-md animate-fade-in">
                     <div className="glass-strong rounded-[2rem] w-full max-w-sm overflow-hidden">
                         <div className="p-5 pb-0 flex justify-between items-center">
                             <h3 className="font-bold text-lg flex items-center gap-2">
