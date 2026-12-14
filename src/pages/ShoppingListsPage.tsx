@@ -59,6 +59,11 @@ export default function ShoppingListsPage() {
         unitPrice: string;
         unit: string;
     }>({ name: '', quantity: '1', unitPrice: '0', unit: 'pza' });
+    // Modo anaquel: precio por kg/L del anaquel × tamaño de la presentación
+    const [priceMode, setPriceMode] = useState<'paquete' | 'anaquel'>('paquete');
+    const [anaquel, setAnaquel] = useState<{ pricePer: string; size: string; sizeUnit: 'g' | 'kg' | 'ml' | 'L' }>({
+        pricePer: '', size: '', sizeUnit: 'g',
+    });
 
     const defaultUnits = ['pza', 'kg', 'g', 'L', 'ml', 'paq', 'caja'];
     const UNIT_OPTIONS = family?.shoppingListUnits || defaultUnits;
@@ -270,13 +275,16 @@ export default function ShoppingListsPage() {
             return;
         }
 
+        const finalPrice = priceMode === 'anaquel' ? anaquelPackagePrice : price;
+        const finalUnit = priceMode === 'anaquel' ? 'pza' : editingFields.unit;
+
         try {
             await updateShoppingListItem(family.id, activeListId, itemId, {
                 name: newName,
                 quantity: qty,
-                unitPrice: price,
-                unit: editingFields.unit,
-                amount: qty * price,
+                unitPrice: finalPrice,
+                unit: finalUnit,
+                amount: qty * finalPrice,
             });
         } catch (err) {
             toast.error('Error al actualizar ítem');
@@ -297,6 +305,8 @@ export default function ShoppingListsPage() {
             unitPrice: (item.unitPrice ?? item.amount).toString(),
             unit: item.unit ?? 'pza',
         });
+        setPriceMode('paquete');
+        setAnaquel({ pricePer: '', size: '', sizeUnit: 'g' });
     };
 
     const formatCurrency = (amount: number) => {
@@ -319,6 +329,9 @@ export default function ShoppingListsPage() {
     const editingItem = items.find(i => i.id === editingItemId) ?? null;
     const sheetQty = parseFloat(editingFields.quantity) || 0;
     const sheetPrice = parseFloat(editingFields.unitPrice) || 0;
+    const anaquelBaseUnit = (anaquel.sizeUnit === 'g' || anaquel.sizeUnit === 'kg') ? 'kg' : 'L';
+    const anaquelFactor = (anaquel.sizeUnit === 'g' || anaquel.sizeUnit === 'ml') ? 0.001 : 1;
+    const anaquelPackagePrice = Math.round((parseFloat(anaquel.pricePer) || 0) * (parseFloat(anaquel.size) || 0) * anaquelFactor * 100) / 100;
 
     const stepQuantity = (delta: number) => {
         const step = ['kg', 'L'].includes(editingFields.unit) ? 0.1 : 1;
@@ -760,45 +773,135 @@ export default function ShoppingListsPage() {
                                     </button>
                                 </div>
 
-                                {/* Unit chips */}
-                                <div className="flex flex-wrap gap-2 mb-6">
-                                    {UNIT_OPTIONS.map(u => (
-                                        <button
-                                            key={u}
-                                            type="button"
-                                            onClick={() => setEditingFields(f => ({ ...f, unit: u }))}
-                                            className={`px-4 py-2 rounded-full text-sm font-semibold transition-all cursor-pointer ${editingFields.unit === u ? 'gradient-primary text-white shadow-md' : 'glass text-black/70 dark:text-white/70'}`}
-                                        >
-                                            {u}
-                                        </button>
-                                    ))}
+                                {/* Modo de precio */}
+                                <div className="grid grid-cols-2 gap-1 p-1 rounded-full glass mb-6" role="tablist" aria-label="Modo de precio">
+                                    <button
+                                        type="button"
+                                        role="tab"
+                                        aria-selected={priceMode === 'paquete'}
+                                        onClick={() => setPriceMode('paquete')}
+                                        className={`py-2.5 rounded-full text-sm font-semibold transition-all cursor-pointer ${priceMode === 'paquete' ? 'gradient-primary text-white shadow-md' : 'text-black/70 dark:text-white/70'}`}
+                                    >
+                                        Precio del paquete
+                                    </button>
+                                    <button
+                                        type="button"
+                                        role="tab"
+                                        aria-selected={priceMode === 'anaquel'}
+                                        onClick={() => setPriceMode('anaquel')}
+                                        className={`py-2.5 rounded-full text-sm font-semibold transition-all cursor-pointer ${priceMode === 'anaquel' ? 'gradient-primary text-white shadow-md' : 'text-black/70 dark:text-white/70'}`}
+                                    >
+                                        Precio por kg / L
+                                    </button>
                                 </div>
 
-                                {/* Unit price */}
-                                <p className="text-xs font-bold uppercase tracking-wide text-black/55 dark:text-white/55 mb-2">
-                                    Precio por {editingFields.unit}
-                                </p>
-                                <div className="flex items-baseline gap-2 mb-6">
-                                    <input
-                                        type="number"
-                                        step="0.01"
-                                        min="0"
-                                        inputMode="decimal"
-                                        value={editingFields.unitPrice}
-                                        onChange={e => setEditingFields(f => ({ ...f, unitPrice: e.target.value }))}
-                                        onKeyDown={e => { if (e.key === 'Enter') submitInlineEdit(editingItem.id); }}
-                                        className="w-40 bg-transparent text-4xl font-bold outline-none border-b-2 border-primary-400/60 focus:border-primary-500 pb-1"
-                                        aria-label="Precio unitario"
-                                    />
-                                    <span className="text-lg text-black/55 dark:text-white/55">{family?.currency || 'EUR'}</span>
-                                </div>
+                                {priceMode === 'paquete' ? (
+                                    <>
+                                        {/* Unit chips */}
+                                        <div className="flex flex-wrap gap-2 mb-6">
+                                            {UNIT_OPTIONS.map(u => (
+                                                <button
+                                                    key={u}
+                                                    type="button"
+                                                    onClick={() => setEditingFields(f => ({ ...f, unit: u }))}
+                                                    className={`px-4 py-2 rounded-full text-sm font-semibold transition-all cursor-pointer ${editingFields.unit === u ? 'gradient-primary text-white shadow-md' : 'glass text-black/70 dark:text-white/70'}`}
+                                                >
+                                                    {u}
+                                                </button>
+                                            ))}
+                                        </div>
 
-                                <div className="flex items-center justify-between mb-6">
-                                    <span className="text-sm text-black/60 dark:text-white/60">
-                                        {sheetQty} {editingFields.unit} × {formatCurrency(sheetPrice)}
-                                    </span>
-                                    <span className="text-2xl font-bold">{formatCurrency(sheetQty * sheetPrice)}</span>
-                                </div>
+                                        {/* Unit price */}
+                                        <p className="text-xs font-bold uppercase tracking-wide text-black/55 dark:text-white/55 mb-2">
+                                            Precio por {editingFields.unit}
+                                        </p>
+                                        <div className="flex items-baseline gap-2 mb-6">
+                                            <input
+                                                type="number"
+                                                step="0.01"
+                                                min="0"
+                                                inputMode="decimal"
+                                                value={editingFields.unitPrice}
+                                                onChange={e => setEditingFields(f => ({ ...f, unitPrice: e.target.value }))}
+                                                onKeyDown={e => { if (e.key === 'Enter') submitInlineEdit(editingItem.id); }}
+                                                className="w-40 bg-transparent text-4xl font-bold outline-none border-b-2 border-primary-400/60 focus:border-primary-500 pb-1"
+                                                aria-label="Precio unitario"
+                                            />
+                                            <span className="text-lg text-black/55 dark:text-white/55">{family?.currency || 'EUR'}</span>
+                                        </div>
+
+                                        <div className="flex items-center justify-between mb-6">
+                                            <span className="text-sm text-black/60 dark:text-white/60">
+                                                {sheetQty} {editingFields.unit} × {formatCurrency(sheetPrice)}
+                                            </span>
+                                            <span className="text-2xl font-bold">{formatCurrency(sheetQty * sheetPrice)}</span>
+                                        </div>
+                                    </>
+                                ) : (
+                                    <>
+                                        <p className="text-sm text-black/60 dark:text-white/60 mb-4">
+                                            Copia el precio por kilo o litro que dice el anaquel y el tamaño de la presentación. Calculamos el precio del paquete.
+                                        </p>
+
+                                        <p className="text-xs font-bold uppercase tracking-wide text-black/55 dark:text-white/55 mb-2">
+                                            Precio por {anaquelBaseUnit} en el anaquel
+                                        </p>
+                                        <div className="flex items-baseline gap-2 mb-5">
+                                            <input
+                                                type="number"
+                                                step="0.01"
+                                                min="0"
+                                                inputMode="decimal"
+                                                placeholder="5,99"
+                                                value={anaquel.pricePer}
+                                                onChange={e => setAnaquel(a => ({ ...a, pricePer: e.target.value }))}
+                                                className="w-40 bg-transparent text-4xl font-bold outline-none border-b-2 border-primary-400/60 focus:border-primary-500 pb-1"
+                                                aria-label={`Precio por ${anaquelBaseUnit}`}
+                                            />
+                                            <span className="text-lg text-black/55 dark:text-white/55">{family?.currency || 'EUR'} / {anaquelBaseUnit}</span>
+                                        </div>
+
+                                        <p className="text-xs font-bold uppercase tracking-wide text-black/55 dark:text-white/55 mb-2">
+                                            Tamaño de la presentación
+                                        </p>
+                                        <div className="flex items-center gap-3 mb-6">
+                                            <input
+                                                type="number"
+                                                step="any"
+                                                min="0"
+                                                inputMode="decimal"
+                                                placeholder="750"
+                                                value={anaquel.size}
+                                                onChange={e => setAnaquel(a => ({ ...a, size: e.target.value }))}
+                                                className="w-32 bg-transparent text-4xl font-bold outline-none border-b-2 border-primary-400/60 focus:border-primary-500 pb-1"
+                                                aria-label="Tamaño de la presentación"
+                                            />
+                                            <div className="flex gap-1.5">
+                                                {(['g', 'kg', 'ml', 'L'] as const).map(u => (
+                                                    <button
+                                                        key={u}
+                                                        type="button"
+                                                        onClick={() => setAnaquel(a => ({ ...a, sizeUnit: u }))}
+                                                        className={`px-3.5 py-2 rounded-full text-sm font-semibold transition-all cursor-pointer ${anaquel.sizeUnit === u ? 'gradient-primary text-white shadow-md' : 'glass text-black/70 dark:text-white/70'}`}
+                                                    >
+                                                        {u}
+                                                    </button>
+                                                ))}
+                                            </div>
+                                        </div>
+
+                                        <div className="glass rounded-3xl px-5 py-4 mb-6">
+                                            <div className="flex items-center justify-between">
+                                                <span className="text-sm font-semibold">Precio del paquete</span>
+                                                <span className="text-2xl font-bold text-accent-600 dark:text-accent-400">{formatCurrency(anaquelPackagePrice)}</span>
+                                            </div>
+                                            <p className="text-sm text-black/60 dark:text-white/60 mt-1">
+                                                {formatCurrency(parseFloat(anaquel.pricePer) || 0)} / {anaquelBaseUnit} × {anaquel.size || 0} {anaquel.sizeUnit}
+                                                {sheetQty !== 1 && <> · {sheetQty} paquetes = {formatCurrency(sheetQty * anaquelPackagePrice)}</>}
+                                            </p>
+                                        </div>
+                                    </>
+                                )}
 
                                 <div className="flex gap-3">
                                     <button
