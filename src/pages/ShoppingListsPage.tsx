@@ -42,6 +42,8 @@ export default function ShoppingListsPage() {
 
     // Checkout Modal State
     const [showCheckoutModal, setShowCheckoutModal] = useState(false);
+    // Aviso de productos comprados sin precio: bloquea el cierre
+    const [showZeroPriceSheet, setShowZeroPriceSheet] = useState(false);
     const [checkoutStoreName, setCheckoutStoreName] = useState('');
 
     // Welcome Wizard State
@@ -232,8 +234,21 @@ export default function ShoppingListsPage() {
         }
     }
 
+    // Precio efectivo de un item: unitPrice, con amount como respaldo
+    // de datos antiguos. Sin precio (0, nulo o ausente) no puede pasar
+    // al historial, porque el análisis calcularía subidas desde 0.
+    const itemPrice = (item: ShoppingListItem) => item.unitPrice ?? item.amount ?? 0;
+    const unpricedCheckedItems = items.filter(i => i.isChecked && !(itemPrice(i) > 0));
+
     const promptCompleteList = async () => {
         if (!family || !activeListId || !activeList) return;
+
+        // Solo bloquean los marcados: son los que quedan en el historial.
+        // Los no marcados se mueven a la lista de pendientes.
+        if (unpricedCheckedItems.length > 0) {
+            setShowZeroPriceSheet(true);
+            return;
+        }
 
         const uncheckedItems = items.filter(i => !i.isChecked);
 
@@ -249,6 +264,11 @@ export default function ShoppingListsPage() {
     const handleCompleteList = async (e: React.FormEvent) => {
         e.preventDefault();
         if (!family || !activeListId || !activeList || !checkoutStoreName.trim()) return;
+        if (unpricedCheckedItems.length > 0) {
+            setShowCheckoutModal(false);
+            setShowZeroPriceSheet(true);
+            return;
+        }
 
         setLoading(true);
         try {
@@ -970,6 +990,68 @@ export default function ShoppingListsPage() {
                         >
                             Comenzar
                         </button>
+                    </div>
+                </div>
+            )}
+
+            {/* Aviso: productos comprados sin precio */}
+            {showZeroPriceSheet && activeList && (
+                <div className="fixed inset-0 z-40 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/40 animate-fade-in">
+                    <div className="glass-strong rounded-t-[2rem] sm:rounded-[2rem] w-full sm:max-w-md max-h-[92dvh] overflow-y-auto p-6 pb-8">
+                        <div className="flex items-start justify-between gap-3">
+                            <h3 className="text-xl font-bold">Faltan precios</h3>
+                            <button
+                                type="button"
+                                onClick={() => setShowZeroPriceSheet(false)}
+                                className="shrink-0 min-w-[44px] min-h-[44px] flex items-center justify-center rounded-full bg-black/5 dark:bg-white/10 hover:bg-black/10 dark:hover:bg-white/20 transition-colors active:scale-95 cursor-pointer"
+                                aria-label="Cerrar aviso"
+                            >
+                                <X size={18} />
+                            </button>
+                        </div>
+                        {unpricedCheckedItems.length > 0 ? (
+                            <>
+                                <p className="text-sm text-black/65 dark:text-white/65 mt-2">
+                                    Estos productos no tienen precio. Ponles precio para cerrar la lista, así el análisis de precios sale bien. Toca uno para cargarlo.
+                                </p>
+                                <div className="space-y-1 mt-4">
+                                    {unpricedCheckedItems.map(item => (
+                                        <button
+                                            key={item.id}
+                                            type="button"
+                                            onClick={() => startInlineEdit(item)}
+                                            className="w-full min-h-[44px] text-left px-4 py-3 rounded-2xl hover:bg-white/50 dark:hover:bg-white/10 transition-colors flex items-center justify-between gap-3 cursor-pointer"
+                                        >
+                                            <span className="font-medium truncate">{item.name}</span>
+                                            <span className="text-sm font-semibold shrink-0 text-primary-600 dark:text-primary-300">Poner precio</span>
+                                        </button>
+                                    ))}
+                                </div>
+                                <button
+                                    type="button"
+                                    onClick={() => setShowZeroPriceSheet(false)}
+                                    className="w-full min-h-[44px] mt-5 px-4 rounded-full bg-black/5 dark:bg-white/10 font-semibold text-sm hover:bg-black/10 dark:hover:bg-white/20 transition-colors active:scale-95 cursor-pointer"
+                                >
+                                    Ahora no
+                                </button>
+                            </>
+                        ) : (
+                            <>
+                                <p className="text-sm text-black/65 dark:text-white/65 mt-2">
+                                    Listo, todos los productos comprados ya tienen precio.
+                                </p>
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        setShowZeroPriceSheet(false);
+                                        promptCompleteList();
+                                    }}
+                                    className="btn-primary w-full min-h-[44px] mt-5 !rounded-full flex items-center justify-center gap-2"
+                                >
+                                    <Check size={18} /> Cerrar lista
+                                </button>
+                            </>
+                        )}
                     </div>
                 </div>
             )}

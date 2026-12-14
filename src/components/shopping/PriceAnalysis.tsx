@@ -138,7 +138,9 @@ export const PriceAnalysis: React.FC<PriceAnalysisProps> = ({ familyId, complete
     const boughtOnce = productStats.filter(p => p.count === 1).slice(0, 5);
 
     // Resumen del historial (solo sumas de datos ya cargados)
-    const totalSpent = items.reduce((sum, item) => sum + (item.amount || 0), 0);
+    // Los precios en 0 (no se cargó precio) no cuentan en ningún cálculo:
+    // ni totales, ni promedios, ni subidas/bajadas, ni la gráfica.
+    const totalSpent = items.reduce((sum, item) => sum + ((item.amount || 0) > 0 ? (item.amount || 0) : 0), 0);
 
     // Mayor subida / bajada: primer precio registrado contra el último
     const priceChanges = useMemo(() => {
@@ -423,6 +425,11 @@ export const PriceAnalysis: React.FC<PriceAnalysisProps> = ({ familyId, complete
         }));
     }, [selectedGroup, completedLists, dateLocale]);
 
+    // Solo compras con precio: las de precio 0 no van a la gráfica ni a
+    // los promedios, pero sí se listan en el historial como "Sin precio".
+    const pricedChartData = chartData.filter(d => d.price > 0);
+    const unpricedCount = chartData.length - pricedChartData.length;
+
     const formatCurrency = (amount: number) => {
         return new Intl.NumberFormat(i18n.language === 'es' ? 'es-MX' : 'es-ES', {
             style: 'currency',
@@ -464,8 +471,8 @@ export const PriceAnalysis: React.FC<PriceAnalysisProps> = ({ familyId, complete
     let minPrice = 0;
     let maxPrice = 0;
 
-    if (chartData.length > 0) {
-        const prices = chartData.map(d => d.price).filter(p => p > 0);
+    if (pricedChartData.length > 0) {
+        const prices = pricedChartData.map(d => d.price);
         if (prices.length > 0) {
             avgPrice = prices.reduce((a, b) => a + b, 0) / prices.length;
             minPrice = Math.min(...prices);
@@ -872,33 +879,35 @@ export const PriceAnalysis: React.FC<PriceAnalysisProps> = ({ familyId, complete
                     <div className="grid grid-cols-3 gap-3 sm:gap-4">
                         <div className="card !p-4 sm:!p-5">
                             <p className="text-[11px] sm:text-xs font-semibold uppercase tracking-wider text-black/55 dark:text-white/55 mb-1">Precio promedio</p>
-                            <p className="text-lg sm:text-2xl font-bold truncate">{formatCurrency(avgPrice)}</p>
+                            <p className="text-lg sm:text-2xl font-bold truncate">{pricedChartData.length > 0 ? formatCurrency(avgPrice) : '—'}</p>
                         </div>
                         <div className="card !p-4 sm:!p-5">
                             <p className="text-[11px] sm:text-xs font-semibold uppercase tracking-wider text-accent-600 dark:text-accent-400 mb-1 flex items-center gap-1">
                                 <TrendingDown size={14} /> Mejor precio
                             </p>
-                            <p className="text-lg sm:text-2xl font-bold text-accent-600 dark:text-accent-400 truncate">{formatCurrency(minPrice)}</p>
+                            <p className="text-lg sm:text-2xl font-bold text-accent-600 dark:text-accent-400 truncate">{pricedChartData.length > 0 ? formatCurrency(minPrice) : '—'}</p>
                         </div>
                         <div className="card !p-4 sm:!p-5">
                             <p className="text-[11px] sm:text-xs font-semibold uppercase tracking-wider text-danger-600 dark:text-danger-400 mb-1 flex items-center gap-1">
                                 <TrendingUp size={14} /> Más alto
                             </p>
-                            <p className="text-lg sm:text-2xl font-bold text-danger-500 truncate">{formatCurrency(maxPrice)}</p>
+                            <p className="text-lg sm:text-2xl font-bold text-danger-500 truncate">{pricedChartData.length > 0 ? formatCurrency(maxPrice) : '—'}</p>
                         </div>
                     </div>
 
                     {/* Chart */}
                     <div className="card !p-4 sm:!p-5">
                         <h3 className="font-bold text-lg mb-4">Evolución de precio</h3>
-                        {chartData.filter(d => d.price > 0).length < 2 ? (
+                        {pricedChartData.length < 2 ? (
                             <p className="text-sm text-black/60 dark:text-white/60 py-8 text-center">
-                                Solo hay un precio registrado de este producto. Cuando lo compres otra vez, aquí verás su evolución.
+                                {pricedChartData.length === 0
+                                    ? 'Este producto no tiene precios registrados todavía. Cuando lo compres con precio, aquí verás su evolución.'
+                                    : 'Solo hay un precio registrado de este producto. Cuando lo compres otra vez, aquí verás su evolución.'}
                             </p>
                         ) : (
                             <div className="h-[260px] sm:h-[320px] w-full text-black/60 dark:text-white/60">
                                 <ResponsiveContainer width="100%" height="100%">
-                                    <LineChart data={chartData} margin={{ top: 8, right: 16, left: 0, bottom: 5 }}>
+                                    <LineChart data={pricedChartData} margin={{ top: 8, right: 16, left: 0, bottom: 5 }}>
                                         <CartesianGrid strokeDasharray="3 3" opacity={0.25} vertical={false} />
                                         <XAxis
                                             dataKey="displayDate"
@@ -951,6 +960,11 @@ export const PriceAnalysis: React.FC<PriceAnalysisProps> = ({ familyId, complete
                             <p className="text-xs text-black/55 dark:text-white/55 mt-1">
                                 Si un producto se agrupó mal por error tipográfico (ej. "tomate chrry"), pulsa el lápiz para corregirlo.
                             </p>
+                            {unpricedCount > 0 && (
+                                <p className="text-xs text-black/55 dark:text-white/55 mt-1">
+                                    {unpricedCount} {unpricedCount === 1 ? 'compra sin precio' : 'compras sin precio'} (no cuentan en los cálculos).
+                                </p>
+                            )}
                         </div>
                         <div className="px-2 pb-2">
                             {chartData.map((d, i) => {
@@ -1004,9 +1018,15 @@ export const PriceAnalysis: React.FC<PriceAnalysisProps> = ({ familyId, complete
                                             </p>
                                         </div>
                                         <div className="text-right shrink-0">
-                                            <p className="font-bold text-primary-600 dark:text-primary-400">
-                                                {formatCurrency(d.price)}
-                                            </p>
+                                            {d.price > 0 ? (
+                                                <p className="font-bold text-primary-600 dark:text-primary-400">
+                                                    {formatCurrency(d.price)}
+                                                </p>
+                                            ) : (
+                                                <p className="font-semibold text-black/45 dark:text-white/45">
+                                                    Sin precio
+                                                </p>
+                                            )}
                                             <p className="text-xs text-black/55 dark:text-white/55">
                                                 {d.quantity} {d.unit}
                                             </p>
