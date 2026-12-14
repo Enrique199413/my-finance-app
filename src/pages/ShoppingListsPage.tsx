@@ -10,7 +10,9 @@ import {
     updateShoppingListItem,
     completeShoppingList,
     deleteShoppingList,
-    deleteShoppingListItem
+    deleteShoppingListItem,
+    getCompletedListsHistory,
+    getItemsForListsOnce
 } from '../services/shopping.service';
 import type { ShoppingList, ShoppingListItem } from '../types';
 import {
@@ -33,6 +35,8 @@ export default function ShoppingListsPage() {
     const [newItemAmount, setNewItemAmount] = useState('');
     const [newItemQuantity, setNewItemQuantity] = useState('1');
     const [newItemUnit, setNewItemUnit] = useState('pza');
+    const [historyProducts, setHistoryProducts] = useState<{ name: string; unitPrice: number; unit: string }[]>([]);
+    const [showSuggestions, setShowSuggestions] = useState(false);
     const [newListName, setNewListName] = useState('');
     const [newListBudget, setNewListBudget] = useState('');
 
@@ -92,6 +96,32 @@ export default function ShoppingListsPage() {
         return () => unsub();
     }, [family, activeListId]);
 
+    // Productos ya comprados (listas completadas) para sugerir al añadir
+    useEffect(() => {
+        if (!family) return;
+        let cancelled = false;
+        (async () => {
+            try {
+                const history = await getCompletedListsHistory(family.id);
+                const pastItems = await getItemsForListsOnce(family.id, history.map(l => l.id));
+                const byName = new Map<string, { name: string; unitPrice: number; unit: string }>();
+                for (const item of pastItems) {
+                    const key = item.name.trim().toLowerCase();
+                    if (!key) continue;
+                    byName.set(key, {
+                        name: item.name.trim(),
+                        unitPrice: item.unitPrice || 0,
+                        unit: item.unit || 'pza',
+                    });
+                }
+                if (!cancelled) setHistoryProducts([...byName.values()].sort((a, b) => a.name.localeCompare(b.name)));
+            } catch {
+                // Sin historial no pasa nada: se añade como nuevo
+            }
+        })();
+        return () => { cancelled = true; };
+    }, [family]);
+
     const activeList = lists.find(l => l.id === activeListId);
 
     useEffect(() => {
@@ -118,6 +148,25 @@ export default function ShoppingListsPage() {
             toast.error('Error al crear lista');
         } finally {
             setLoading(false);
+        }
+    };
+
+    const suggestions = newItemName.trim().length >= 1
+        ? historyProducts
+            .filter(prod => prod.name.toLowerCase().includes(newItemName.trim().toLowerCase()))
+            .filter(prod => !items.some(i => i.name.trim().toLowerCase() === prod.name.toLowerCase()))
+            .slice(0, 6)
+        : [];
+
+    const handleAddFromHistory = async (prod: { name: string; unitPrice: number; unit: string }) => {
+        if (!family || !activeListId) return;
+        try {
+            await addShoppingListItem(family.id, activeListId, prod.name, prod.unitPrice, 1, prod.unit);
+            setNewItemName('');
+            setShowSuggestions(false);
+            toast.success(`${prod.name} añadido`);
+        } catch {
+            toast.error('Error al añadir producto');
         }
     };
 
@@ -591,13 +640,35 @@ export default function ShoppingListsPage() {
 
                                         {/* Add item: one field, price via the sheet */}
                                         {activeList.status === 'pending' && (
-                                            <div className="p-4 pt-2">
+                                            <div className="p-4 pt-2 relative">
+                                                {showSuggestions && suggestions.length > 0 && (
+                                                    <div className="absolute bottom-full left-4 right-4 mb-2 glass-strong rounded-3xl overflow-hidden z-30 animate-scale-in">
+                                                        <p className="px-5 pt-3 pb-1 text-xs font-semibold uppercase tracking-wide text-black/50 dark:text-white/50">
+                                                            Ya lo has comprado
+                                                        </p>
+                                                        {suggestions.map(prod => (
+                                                            <button
+                                                                key={prod.name}
+                                                                type="button"
+                                                                onClick={() => handleAddFromHistory(prod)}
+                                                                className="w-full flex items-center justify-between gap-3 px-5 py-3 text-left hover:bg-white/50 dark:hover:bg-white/10 transition-colors cursor-pointer"
+                                                            >
+                                                                <span className="font-medium truncate">{prod.name}</span>
+                                                                <span className="text-sm text-black/60 dark:text-white/60 shrink-0">
+                                                                    {prod.unitPrice > 0 ? `${formatCurrency(prod.unitPrice)} / ${prod.unit}` : prod.unit}
+                                                                </span>
+                                                            </button>
+                                                        ))}
+                                                    </div>
+                                                )}
                                                 <form onSubmit={handleAddItem} className="flex gap-2 items-center">
                                                     <input
                                                         type="text"
                                                         placeholder="Añadir producto…"
                                                         value={newItemName}
-                                                        onChange={e => setNewItemName(e.target.value)}
+                                                        onChange={e => { setNewItemName(e.target.value); setShowSuggestions(true); }}
+                                                        onFocus={() => setShowSuggestions(true)}
+                                                        onBlur={() => setTimeout(() => setShowSuggestions(false), 200)}
                                                         className="input-field flex-1 !py-3.5 !rounded-full !px-5 text-base"
                                                     />
                                                     <button
