@@ -22,18 +22,28 @@ export default function FamilyPage() {
 
     const isOwner = family?.ownerId === user?.uid;
 
-    const [escrowStatus, setEscrowStatus] = useState<Record<string, boolean>>({});
+    // true: escrow válido verificado · false: sin escrow · 'unknown': no se puede
+    // leer (las reglas solo dejan leer el sobre propio), así que el estado de
+    // otro miembro se sabe por su solicitud, no por su escrow.
+    const [escrowStatus, setEscrowStatus] = useState<Record<string, boolean | 'unknown'>>({});
 
     // Check which members already have an escrow key
     useEffect(() => {
         if (!family) return;
         const checkEscrows = async () => {
-            const status: Record<string, boolean> = {};
+            const status: Record<string, boolean | 'unknown'> = {};
             for (const m of members) {
                 if (!m.publicKey) continue; // no key yet
-                const docRef = doc(db, 'families', family.id, 'escrow', m.userId);
-                const snap = await getDoc(docRef);
-                status[m.userId] = snap.exists();
+                try {
+                    const docRef = doc(db, 'families', family.id, 'escrow', m.userId);
+                    const snap = await getDoc(docRef);
+                    const data = snap.data();
+                    // Acceso correcto con cualquiera de las vías: sobre RSA nuevo,
+                    // sobre RSA antiguo o escrow de PIN.
+                    status[m.userId] = Boolean(data?.rsaEncryptedKey || data?.encryptedKey || data?.salt);
+                } catch {
+                    status[m.userId] = 'unknown';
+                }
             }
             setEscrowStatus(status);
         };
@@ -202,7 +212,7 @@ export default function FamilyPage() {
                                         {t(`family.${member.role}`)}
                                     </p>
                                 </div>
-                                {family.isVaultEnabled && member.publicKey && member.userId !== user?.uid && (!escrowStatus[member.userId] || member.vaultAccessRequestedAt) && (
+                                {family.isVaultEnabled && member.publicKey && member.userId !== user?.uid && (member.vaultAccessRequestedAt || escrowStatus[member.userId] === false) && (
                                     <button
                                         type="button"
                                         onClick={() => handleApproveAccess(member.userId, member.publicKey!, member.id)}
@@ -222,7 +232,12 @@ export default function FamilyPage() {
                                         <ShieldAlert size={14} aria-hidden="true" /> Solicita acceso
                                     </div>
                                 )}
-                                {family.isVaultEnabled && escrowStatus[member.userId] && !member.vaultAccessRequestedAt && (
+                                {family.isVaultEnabled && member.publicKey && escrowStatus[member.userId] === false && !member.vaultAccessRequestedAt && (
+                                    <div className="text-xs font-medium text-amber-800 dark:text-warning-400 bg-warning-500/15 flex items-center gap-1.5 shrink-0 px-3 py-1.5 rounded-full">
+                                        <ShieldAlert size={14} aria-hidden="true" /> Esperando aprobación
+                                    </div>
+                                )}
+                                {family.isVaultEnabled && escrowStatus[member.userId] === true && !member.vaultAccessRequestedAt && (
                                     <div className="text-xs font-medium text-accent-700 dark:text-accent-300 bg-accent-500/15 flex items-center gap-1.5 shrink-0 px-3 py-1.5 rounded-full">
                                         <ShieldCheck size={14} aria-hidden="true" /> Bóveda OK
                                     </div>
