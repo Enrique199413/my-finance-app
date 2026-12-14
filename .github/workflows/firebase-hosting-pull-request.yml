@@ -2,8 +2,16 @@
 name: Deploy to Firebase Hosting on PR
 on:
   pull_request:
-    paths-ignore:
-      - '**.md'
+    paths:
+      - 'src/**'
+      - 'index.html'
+      - 'public/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'vite.config.*'
+      - 'tsconfig*.json'
+      - 'tailwind.config.*'
+      - 'postcss.config.*'
 permissions:
   contents: read
   id-token: write
