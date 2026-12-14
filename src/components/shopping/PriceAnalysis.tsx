@@ -1139,7 +1139,7 @@ export const PriceAnalysis: React.FC<PriceAnalysisProps> = ({ familyId, complete
             {renamingProduct && (
                 <>
                     <div
-                        className="fixed inset-0 z-50 bg-black/40 animate-fade-in"
+                        className="fixed inset-0 z-50 bg-black/40 backdrop-blur-md animate-fade-in"
                         onClick={() => { if (!savingAlias) setRenamingProduct(null); }}
                     />
                     <div className="fixed inset-x-0 bottom-0 z-50 sm:inset-0 sm:flex sm:items-center sm:justify-center sm:p-4 pointer-events-none">
@@ -1248,7 +1248,7 @@ export const PriceAnalysis: React.FC<PriceAnalysisProps> = ({ familyId, complete
             {priceEditor && (
                 <>
                     <div
-                        className="fixed inset-0 z-50 bg-black/40 animate-fade-in"
+                        className="fixed inset-0 z-50 bg-black/40 backdrop-blur-md animate-fade-in"
                         onClick={closePriceEditor}
                     />
                     <div className="fixed inset-x-0 bottom-0 z-50 sm:inset-0 sm:flex sm:items-center sm:justify-center sm:p-4 pointer-events-none">
