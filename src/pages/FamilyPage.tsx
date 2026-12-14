@@ -22,25 +22,42 @@ export default function FamilyPage() {
 
     const isOwner = family?.ownerId === user?.uid;
 
-    const [escrowStatus, setEscrowStatus] = useState<Record<string, boolean>>({});
+    // 'ok': escrow válido verificado. 'none': verificado que no hay escrow.
+    // 'unknown': las reglas solo dejan leer el sobre propio, así que el de
+    // otro miembro no se puede verificar (no es un pendiente).
+    const [escrowStatus, setEscrowStatus] = useState<Record<string, 'ok' | 'none' | 'unknown'>>({});
 
-    // Check which members already have an escrow key
     useEffect(() => {
         if (!family) return;
         const checkEscrows = async () => {
-            const status: Record<string, boolean> = {};
+            const status: Record<string, 'ok' | 'none' | 'unknown'> = {};
             for (const m of members) {
-                if (!m.publicKey) continue; // no key yet
-                const docRef = doc(db, 'families', family.id, 'escrow', m.userId);
-                const snap = await getDoc(docRef);
-                status[m.userId] = snap.exists();
+                try {
+                    const snap = await getDoc(doc(db, 'families', family.id, 'escrow', m.userId));
+                    if (!snap.exists()) {
+                        status[m.userId] = 'none';
+                    } else {
+                        const data = snap.data();
+                        const hasEnvelope = !!data.rsaEncryptedKey
+                            || !!data.encryptedKey
+                            || !!data.salt
+                            || (data.rsaEnvelopes && Object.keys(data.rsaEnvelopes).length > 0);
+                        status[m.userId] = hasEnvelope ? 'ok' : 'none';
+                    }
+                } catch {
+                    status[m.userId] = 'unknown';
+                }
             }
             setEscrowStatus(status);
         };
         checkEscrows();
     }, [family, members]);
 
-    const handleApproveAccess = async (memberId: string, publicKey: string, memberDocId?: string) => {
+    const handleApproveAccess = async (member: typeof members[number]) => {
+        const memberId = member.userId;
+        const deviceRequest = member.vaultDeviceRequest;
+        const publicKey = deviceRequest?.publicKey || member.publicKey;
+        if (!publicKey) return;
         const memoryKey = getMemoryVaultKey();
         if (!memoryKey) {
             toast.error("Debes tener la Bóveda desbloqueada en este dispositivo para aprobar miembros.");
@@ -52,19 +69,21 @@ export default function FamilyPage() {
             // Encrypt Master AES key with Member's RSA Public Key
             const envelopeKey = await wrapMasterKeyWithRSA(memoryKey, publicKey);
 
-            // Sobre RSA en campo separado y con merge: no pisa un escrow PIN previo
-            await setDoc(doc(db, 'families', family!.id, 'escrow', memberId), {
-                rsaEncryptedKey: envelopeKey,
-            }, { merge: true });
+            // Sobre por dispositivo: se suma al mapa sin pisar los sobres de
+            // los demás dispositivos ni un escrow PIN previo. Sin solicitud de
+            // dispositivo (miembro nuevo o solicitud antigua) va al campo
+            // heredado, como hasta ahora.
+            await setDoc(doc(db, 'families', family!.id, 'escrow', memberId), deviceRequest
+                ? { rsaEnvelopes: { [deviceRequest.deviceId]: envelopeKey } }
+                : { rsaEncryptedKey: envelopeKey }, { merge: true });
 
-            if (memberDocId) {
-                await updateDoc(doc(db, 'familyMembers', memberDocId), {
-                    vaultAccessRequestedAt: deleteField(),
-                });
-            }
+            await updateDoc(doc(db, 'familyMembers', member.id), {
+                vaultDeviceRequest: deleteField(),
+                vaultAccessRequestedAt: deleteField(),
+            });
 
             toast.success("Acceso concedido 🔒", { id: tid });
-            setEscrowStatus(prev => ({ ...prev, [memberId]: true }));
+            setEscrowStatus(prev => ({ ...prev, [memberId]: 'ok' }));
         } catch (e) {
             console.error("Error approving access", e);
             toast.error("Error al conceder acceso", { id: tid });
@@ -202,27 +221,40 @@ export default function FamilyPage() {
                                         {t(`family.${member.role}`)}
                                     </p>
                                 </div>
-                                {family.isVaultEnabled && member.publicKey && member.userId !== user?.uid && (!escrowStatus[member.userId] || member.vaultAccessRequestedAt) && (
-                                    <button
-                                        type="button"
-                                        onClick={() => handleApproveAccess(member.userId, member.publicKey!, member.id)}
-                                        className="btn-primary text-sm font-semibold !px-4 flex items-center gap-1.5 shrink-0 cursor-pointer"
-                                        title="Conceder acceso a Bóveda"
-                                    >
-                                        <ShieldCheck size={16} aria-hidden="true" /> Aprobar Bóveda
-                                    </button>
-                                )}
-                                {family.isVaultEnabled && (!member.publicKey) && (
+                                {family.isVaultEnabled && (() => {
+                                    const hasRequest = !!member.vaultDeviceRequest || !!member.vaultAccessRequestedAt;
+                                    const canApprove = hasRequest
+                                        ? !!(member.vaultDeviceRequest?.publicKey || member.publicKey)
+                                        : member.userId !== user?.uid && escrowStatus[member.userId] === 'none' && !!member.publicKey;
+                                    return canApprove ? (
+                                        <button
+                                            type="button"
+                                            onClick={() => handleApproveAccess(member)}
+                                            className="btn-primary text-sm font-semibold !px-4 flex items-center gap-1.5 shrink-0 cursor-pointer"
+                                            title="Conceder acceso a Bóveda en su dispositivo nuevo"
+                                        >
+                                            <ShieldCheck size={16} aria-hidden="true" /> Aprobar Bóveda
+                                        </button>
+                                    ) : null;
+                                })()}
+                                {family.isVaultEnabled && !member.publicKey && !member.vaultDeviceRequest && (
                                     <div className="text-xs font-medium text-amber-800 dark:text-warning-400 bg-warning-500/15 flex items-center gap-1.5 shrink-0 px-3 py-1.5 rounded-full" title="El usuario debe iniciar sesión para generar sus llaves de seguridad">
                                         <ShieldAlert size={14} aria-hidden="true" /> Pendiente de Ingreso
                                     </div>
                                 )}
-                                {family.isVaultEnabled && member.vaultAccessRequestedAt && (
+                                {family.isVaultEnabled && (member.vaultDeviceRequest || member.vaultAccessRequestedAt) && (
                                     <div className="text-xs font-medium text-amber-800 dark:text-warning-400 bg-warning-500/15 flex items-center gap-1.5 shrink-0 px-3 py-1.5 rounded-full">
-                                        <ShieldAlert size={14} aria-hidden="true" /> Solicita acceso
+                                        <ShieldAlert size={14} aria-hidden="true" /> Solicita acceso en un dispositivo nuevo
                                     </div>
                                 )}
-                                {family.isVaultEnabled && escrowStatus[member.userId] && !member.vaultAccessRequestedAt && (
+                                {family.isVaultEnabled && !member.vaultDeviceRequest && !member.vaultAccessRequestedAt
+                                    && escrowStatus[member.userId] === 'none' && member.publicKey && member.userId !== user?.uid && (
+                                    <div className="text-xs font-medium text-amber-800 dark:text-warning-400 bg-warning-500/15 flex items-center gap-1.5 shrink-0 px-3 py-1.5 rounded-full">
+                                        <ShieldAlert size={14} aria-hidden="true" /> Esperando aprobación
+                                    </div>
+                                )}
+                                {family.isVaultEnabled && escrowStatus[member.userId] === 'ok'
+                                    && !member.vaultDeviceRequest && !member.vaultAccessRequestedAt && (
                                     <div className="text-xs font-medium text-accent-700 dark:text-accent-300 bg-accent-500/15 flex items-center gap-1.5 shrink-0 px-3 py-1.5 rounded-full">
                                         <ShieldCheck size={14} aria-hidden="true" /> Bóveda OK
                                     </div>

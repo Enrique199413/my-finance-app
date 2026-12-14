@@ -17,6 +17,7 @@ export default function VaultUnlockGuard({ children }: { children: React.ReactNo
     const [keepUnlocked, setKeepUnlocked] = useState(appUser?.preferences?.keepVaultUnlocked || false);
     const [requestSent, setRequestSent] = useState(false);
     const [requesting, setRequesting] = useState(false);
+    const [rsaFailed, setRsaFailed] = useState(false);
 
     useEffect(() => {
         // If no user/family, or vault is not enabled for this family, do nothing.
@@ -64,11 +65,32 @@ export default function VaultUnlockGuard({ children }: { children: React.ReactNo
         fetchEscrowAndStorage();
     }, [user, family, appUser]);
 
-    const rsaEnvelope = escrowPayload
-        ? (escrowPayload.rsaEncryptedKey || (!escrowPayload.salt ? escrowPayload.encryptedKey : undefined))
-        : undefined;
+    // Cada origen/dispositivo tiene su propio par RSA y un deviceId estable.
+    // Solicitar acceso aquí nunca sobrescribe la llave de otro dispositivo.
+    const getDeviceId = (): string => {
+        let deviceId = localStorage.getItem('vault_device_id');
+        if (!deviceId) {
+            deviceId = crypto.randomUUID();
+            localStorage.setItem('vault_device_id', deviceId);
+        }
+        return deviceId;
+    };
+
+    // Sobres RSA a probar, en orden: el de este dispositivo, el heredado de
+    // campo separado y el RSA antiguo en encryptedKey (compatibilidad total
+    // con producción: quien ya entraba sigue entrando sin hacer nada).
+    const rsaEnvelopesFor = (payload: EscrowPayload): string[] => {
+        const deviceId = localStorage.getItem('vault_device_id');
+        const candidates = [
+            deviceId ? payload.rsaEnvelopes?.[deviceId] : undefined,
+            payload.rsaEncryptedKey,
+            !payload.salt ? payload.encryptedKey : undefined,
+        ].filter((e): e is string => !!e);
+        return [...new Set(candidates)];
+    };
+
     const hasPrivateKey = !!user && !!localStorage.getItem(`rsa_private_${user.uid}`);
-    const canUseRsa = !!rsaEnvelope && hasPrivateKey;
+    const canUseRsa = !!escrowPayload && rsaEnvelopesFor(escrowPayload).length > 0 && hasPrivateKey && !rsaFailed;
     const canUsePin = !!escrowPayload?.salt;
 
     const handleUnlock = async (payloadOverride?: EscrowPayload) => {
@@ -77,22 +99,34 @@ export default function VaultUnlockGuard({ children }: { children: React.ReactNo
 
         setLoading(true);
         try {
-            let unlockedMasterKey;
-            const envelope = payload.rsaEncryptedKey || (!payload.salt ? payload.encryptedKey : undefined);
+            let unlockedMasterKey: CryptoKey | undefined;
             const privateKeyPem = localStorage.getItem(`rsa_private_${user!.uid}`);
 
-            if (envelope && privateKeyPem) {
-                // Sobre RSA + llave privada en este dispositivo
-                unlockedMasterKey = await unwrapMasterKeyWithRSA(envelope, privateKeyPem);
-            } else if (payload.salt) {
-                // Escrow PIN clásico
-                if (pin.length < 6) {
-                    setLoading(false);
-                    return;
+            // Probar cada sobre RSA con la privada de este dispositivo; un
+            // sobre de otro dispositivo simplemente no abre y se sigue.
+            if (privateKeyPem) {
+                for (const envelope of rsaEnvelopesFor(payload)) {
+                    try {
+                        unlockedMasterKey = await unwrapMasterKeyWithRSA(envelope, privateKeyPem);
+                        break;
+                    } catch {
+                        // Sobre de otro dispositivo: probar el siguiente
+                    }
                 }
+            }
+
+            if (!unlockedMasterKey && payload.salt && pin.length >= 6) {
+                // Escrow PIN clásico
                 unlockedMasterKey = await unlockEscrowPayload(payload, pin);
-            } else {
-                toast.error('Este dispositivo no tiene tu llave. Solicita acceso para que te aprueben aquí.');
+            }
+
+            if (!unlockedMasterKey) {
+                // Ningún sobre abre aquí: este dispositivo necesita aprobación
+                // propia, sin tocar el acceso de los demás dispositivos.
+                setRsaFailed(true);
+                toast.error(payload.salt
+                    ? 'No se pudo desbloquear. Revisa tu PIN o solicita acceso en este dispositivo.'
+                    : 'Este dispositivo no tiene tu llave. Solicita acceso para que te aprueben aquí.');
                 setLoading(false);
                 return;
             }
@@ -127,6 +161,7 @@ export default function VaultUnlockGuard({ children }: { children: React.ReactNo
         try {
             const keyPair = await generateRSAKeyPair();
             localStorage.setItem(`rsa_private_${user.uid}`, keyPair.privateKey);
+            const deviceId = getDeviceId();
 
             const membersQuery = query(
                 collection(db, 'familyMembers'),
@@ -135,9 +170,14 @@ export default function VaultUnlockGuard({ children }: { children: React.ReactNo
             );
             const snap = await getDocs(membersQuery);
             if (snap.empty) throw new Error('No se encontró tu registro de miembro');
+            // La solicitud va en su propio campo: NO se sobrescribe publicKey,
+            // para no romper el acceso del dispositivo que ya funcionaba.
             await updateDoc(doc(db, 'familyMembers', snap.docs[0].id), {
-                publicKey: keyPair.publicKey,
-                vaultAccessRequestedAt: Date.now(),
+                vaultDeviceRequest: {
+                    deviceId,
+                    publicKey: keyPair.publicKey,
+                    requestedAt: Date.now(),
+                },
             });
             setRequestSent(true);
             toast.success('Solicitud enviada');
@@ -196,10 +236,10 @@ export default function VaultUnlockGuard({ children }: { children: React.ReactNo
                         <div className="space-y-4 mt-6">
                             <div className="p-4 rounded-xl bg-accent-50 dark:bg-accent-900/10 border border-accent-100 dark:border-accent-900/30">
                                 <p className="text-sm text-accent-700 dark:text-accent-400 font-medium font-semibold mb-1">
-                                    ¡Acceso Aprobado! 🎉
+                                    Este dispositivo tiene tu llave
                                 </p>
                                 <p className="text-xs text-accent-600/80 dark:text-accent-400/80">
-                                    Este dispositivo tiene tu llave y descifrará la bóveda automáticamente.
+                                    Descifrará la bóveda automáticamente al tocar el botón.
                                 </p>
                             </div>
                             <div className="flex items-center gap-2 max-w-xs mx-auto mt-4 text-sm text-black/70 dark:text-white/70 justify-center">
@@ -266,7 +306,7 @@ export default function VaultUnlockGuard({ children }: { children: React.ReactNo
                                         <div className="p-4 rounded-xl bg-warning-500/10 border border-warning-500/30">
                                             <p className="text-sm font-semibold mb-1">Este dispositivo no tiene tu llave</p>
                                             <p className="text-xs text-black/70 dark:text-white/70">
-                                                Tu llave de la bóveda vive en el navegador donde la creaste. Solicita acceso aquí y un miembro con la bóveda desbloqueada te aprueba desde Familia.
+                                                Cada dispositivo y cada dominio (por ejemplo, un preview) tiene su propia llave. Solicita acceso aquí y un miembro con la bóveda desbloqueada te aprueba desde Familia. Tu acceso en los demás dispositivos no se toca.
                                             </p>
                                         </div>
                                     )}
@@ -283,7 +323,7 @@ export default function VaultUnlockGuard({ children }: { children: React.ReactNo
                                     <div className="p-4 rounded-xl bg-accent-50 dark:bg-accent-900/10 border border-accent-100 dark:border-accent-900/30">
                                         <p className="text-sm font-semibold mb-1">Solicitud enviada</p>
                                         <p className="text-xs text-black/70 dark:text-white/70">
-                                            Pide a un miembro con la bóveda desbloqueada que te apruebe en Familia. Cuando lo haga, toca el botón de abajo.
+                                            Pide a un miembro con la bóveda desbloqueada que te apruebe en Familia (puede ser tú mismo desde producción). Cuando lo haga, toca el botón de abajo.
                                         </p>
                                     </div>
                                     <div className="flex items-center gap-2 max-w-xs mx-auto text-sm text-black/70 dark:text-white/70 justify-center">

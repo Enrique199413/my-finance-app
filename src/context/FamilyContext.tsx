@@ -126,6 +126,9 @@ export function FamilyProvider({ children }: { children: ReactNode }) {
                         const keyPair = await generateRSAKeyPair();
                         // Save Private Key locally (in localStorage for now, ideally IndexedDB with PIN)
                         localStorage.setItem(`rsa_private_${user.uid}`, keyPair.privateKey);
+                        if (!localStorage.getItem('vault_device_id')) {
+                            localStorage.setItem('vault_device_id', crypto.randomUUID());
+                        }
 
                         // Upload Public Key to Firestore Profile
                         await updateDoc(doc(db, 'familyMembers', myMemberRecord.id), {
