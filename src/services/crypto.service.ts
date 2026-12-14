@@ -215,9 +215,17 @@ export async function unwrapMasterKeyWithRSA(encryptedMasterKeyB64: string, priv
 // ==========================================
 
 export interface EscrowPayload {
-    salt?: string; // Base64 derived salt for PBKDF2 (solo escrow PIN)
-    encryptedKey: string; // PIN: Base64(IV):Base64(Ciphertext). RSA heredado: sobre RSA en Base64
-    rsaEncryptedKey?: string; // Sobre RSA (llave maestra cifrada con la pública del miembro); campo separado para no pisar el escrow PIN
+    salt?: string; // Base64 derived salt for PBKDF2 (escrow PIN heredado, junto a encryptedKey)
+    encryptedKey?: string; // PIN heredado: Base64(IV):Base64(Ciphertext). RSA heredado: sobre RSA en Base64
+    pinSalt?: string; // Salt PBKDF2 del PIN actual, en campo propio para no pisar el sobre RSA heredado de encryptedKey
+    pinEncryptedKey?: string; // Llave maestra cifrada con el PIN: Base64(IV):Base64(Ciphertext)
+    rsaEncryptedKey?: string; // Sobre RSA heredado (una sola llave por miembro)
+    rsaEnvelopes?: Record<string, string>; // Sobres RSA por dispositivo: deviceId -> sobre. Cada origen/dispositivo tiene el suyo sin pisar los demás
+}
+
+/** ¿Este escrow se puede abrir con PIN? (campos actuales o heredados) */
+export function hasPinEscrow(payload: EscrowPayload): boolean {
+    return !!(payload.pinSalt && payload.pinEncryptedKey) || !!(payload.salt && payload.encryptedKey);
 }
 
 /**
@@ -251,12 +259,14 @@ export async function createEscrowPayload(masterKey: CryptoKey, pin: string): Pr
  * the unexportable CryptoKey suitable for memory.
  */
 export async function unlockEscrowPayload(payload: EscrowPayload, pin: string): Promise<CryptoKey> {
-    // 1. Derive KEK from PIN using the provided salt
-    if (!payload.salt) throw new Error('Escrow sin salt: no es un escrow PIN');
-    const kek = await deriveKeyFromPIN(pin, base64ToBuffer(payload.salt));
+    // Campos actuales del PIN, o los heredados si el escrow es antiguo
+    const salt = payload.pinSalt || payload.salt;
+    const encrypted = payload.pinSalt ? payload.pinEncryptedKey : payload.encryptedKey;
+    if (!salt || !encrypted) throw new Error('Escrow sin PIN');
+    const kek = await deriveKeyFromPIN(pin, base64ToBuffer(salt));
 
     // 2. Extract IV and ciphertext
-    const parts = payload.encryptedKey.split(':');
+    const parts = encrypted.split(':');
     if (parts.length !== 2) throw new Error('Invalid escrow encrypted key format');
     const iv = base64ToBuffer(parts[0]);
     const ciphertext = base64ToBuffer(parts[1]);
