@@ -47,6 +47,25 @@ export const PriceAnalysis: React.FC<PriceAnalysisProps> = ({ familyId, complete
     const [renamingProduct, setRenamingProduct] = useState<{ key: string; name: string } | null>(null);
     const [renameValue, setRenameValue] = useState('');
 
+    // Modificar el precio de una compra histórica (p. ej. cargado como
+    // 0,01 por error). Solo se aplica al tocar Guardar y solo toca ese
+    // registro; dejarlo "Sin precio" lo excluye de los cálculos.
+    const [priceEditor, setPriceEditor] = useState<{
+        item: ShoppingListItem;
+        displayDate: string;
+        storeName: string;
+    } | null>(null);
+    const [priceMode, setPriceMode] = useState<'paquete' | 'anaquel'>('paquete');
+    const [priceValue, setPriceValue] = useState('');
+    const [anaquel, setAnaquel] = useState<{ pricePer: string; size: string; sizeUnit: 'g' | 'kg' | 'ml' | 'L' }>({
+        pricePer: '',
+        size: '',
+        sizeUnit: 'g',
+    });
+    const [priceError, setPriceError] = useState('');
+    const [confirmingNoPrice, setConfirmingNoPrice] = useState(false);
+    const [savingPrice, setSavingPrice] = useState(false);
+
     // Editing State
     const [editingItemId, setEditingItemId] = useState<string | null>(null);
     const [editingName, setEditingName] = useState('');
@@ -459,6 +478,72 @@ export const PriceAnalysis: React.FC<PriceAnalysisProps> = ({ familyId, complete
         } finally {
             setSavingItem(false);
         }
+    };
+
+    const parsePriceInput = (value: string) => {
+        const num = parseFloat(value.replace(',', '.'));
+        return isNaN(num) ? 0 : num;
+    };
+
+    // Misma fórmula del anaquel que la calculadora de la lista:
+    // precio por kg/L × tamaño de la presentación = precio del paquete.
+    const anaquelBaseUnit = (anaquel.sizeUnit === 'g' || anaquel.sizeUnit === 'kg') ? 'kg' : 'L';
+    const anaquelFactor = (anaquel.sizeUnit === 'g' || anaquel.sizeUnit === 'ml') ? 0.001 : 1;
+    const anaquelPackagePrice = Math.round(
+        parsePriceInput(anaquel.pricePer) * parsePriceInput(anaquel.size) * anaquelFactor * 100
+    ) / 100;
+
+    const openPriceEditor = (item: ShoppingListItem, displayDate: string, storeName: string) => {
+        setPriceEditor({ item, displayDate, storeName });
+        setPriceMode('paquete');
+        setPriceValue((item.unitPrice || 0) > 0 ? String(item.unitPrice).replace('.', ',') : '');
+        setAnaquel({ pricePer: '', size: '', sizeUnit: 'g' });
+        setPriceError('');
+        setConfirmingNoPrice(false);
+    };
+
+    const closePriceEditor = () => {
+        if (!savingPrice) setPriceEditor(null);
+    };
+
+    const applyPriceUpdate = async (unitPrice: number, successMessage: string) => {
+        if (!priceEditor || savingPrice) return;
+        const { item } = priceEditor;
+        const quantity = item.quantity ?? 1;
+        const amount = Math.round(quantity * unitPrice * 100) / 100;
+        setSavingPrice(true);
+        try {
+            await updateShoppingListItem(familyId, item.listId, item.id, {
+                unitPrice,
+                amount,
+                ...(priceMode === 'anaquel' && unitPrice > 0 ? { unit: 'pza' } : {}),
+            });
+            // Refrescar la vista con los cálculos nuevos sin recargar todo
+            setItems(prev => prev.map(i => i.id === item.id
+                ? { ...i, unitPrice, amount, ...(priceMode === 'anaquel' && unitPrice > 0 ? { unit: 'pza' } : {}) }
+                : i));
+            toast.success(successMessage);
+            setPriceEditor(null);
+        } catch (e) {
+            console.error(e);
+            toast.error('No se pudo guardar el precio. Inténtalo de nuevo.');
+        } finally {
+            setSavingPrice(false);
+        }
+    };
+
+    const handlePriceSave = () => {
+        const price = priceMode === 'anaquel' ? anaquelPackagePrice : parsePriceInput(priceValue);
+        if (price <= 0) {
+            setPriceError('Escribe un precio mayor que 0, o usa «Dejar sin precio» si esta compra no debe contar.');
+            return;
+        }
+        applyPriceUpdate(Math.round(price * 100) / 100, 'Precio actualizado');
+    };
+
+    const handleNoPrice = () => {
+        // Sin precio = 0 guardado, excluido de los cálculos (PR de precios en cero)
+        applyPriceUpdate(0, 'Compra dejada sin precio: ya no cuenta en los cálculos');
     };
 
     const selectProduct = (name: string) => {
@@ -958,7 +1043,7 @@ export const PriceAnalysis: React.FC<PriceAnalysisProps> = ({ familyId, complete
                                 Historial de compras
                             </h3>
                             <p className="text-xs text-black/55 dark:text-white/55 mt-1">
-                                Si un producto se agrupó mal por error tipográfico (ej. "tomate chrry"), pulsa el lápiz para corregirlo.
+                                Si un producto se agrupó mal por error tipográfico (ej. "tomate chrry"), pulsa el lápiz junto al nombre. Para corregir un precio mal cargado, pulsa el lápiz junto al precio.
                             </p>
                             {unpricedCount > 0 && (
                                 <p className="text-xs text-black/55 dark:text-white/55 mt-1">
@@ -1017,19 +1102,30 @@ export const PriceAnalysis: React.FC<PriceAnalysisProps> = ({ familyId, complete
                                                 {d.displayDate} <span className="w-1 h-1 rounded-full bg-black/25 dark:bg-white/25 inline-block"></span> {d.storeName}
                                             </p>
                                         </div>
-                                        <div className="text-right shrink-0">
-                                            {d.price > 0 ? (
-                                                <p className="font-bold text-primary-600 dark:text-primary-400">
-                                                    {formatCurrency(d.price)}
+                                        <div className="flex items-center gap-1 shrink-0">
+                                            <div className="text-right">
+                                                {d.price > 0 ? (
+                                                    <p className="font-bold text-primary-600 dark:text-primary-400">
+                                                        {formatCurrency(d.price)}
+                                                    </p>
+                                                ) : (
+                                                    <p className="font-semibold text-black/45 dark:text-white/45">
+                                                        Sin precio
+                                                    </p>
+                                                )}
+                                                <p className="text-xs text-black/55 dark:text-white/55">
+                                                    {d.quantity} {d.unit}
                                                 </p>
-                                            ) : (
-                                                <p className="font-semibold text-black/45 dark:text-white/45">
-                                                    Sin precio
-                                                </p>
-                                            )}
-                                            <p className="text-xs text-black/55 dark:text-white/55">
-                                                {d.quantity} {d.unit}
-                                            </p>
+                                            </div>
+                                            <button
+                                                type="button"
+                                                onClick={() => openPriceEditor(d as ShoppingListItem, d.displayDate, d.storeName)}
+                                                className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-full text-black/45 dark:text-white/45 hover:bg-black/5 dark:hover:bg-white/10 hover:text-primary-600 dark:hover:text-primary-300 transition-colors active:scale-95 cursor-pointer"
+                                                aria-label={`Modificar precio de ${d.name}`}
+                                                title="Modificar precio"
+                                            >
+                                                <Edit2 size={16} />
+                                            </button>
                                         </div>
                                     </div>
                                 );
@@ -1143,6 +1239,216 @@ export const PriceAnalysis: React.FC<PriceAnalysisProps> = ({ familyId, complete
                                     Guardar
                                 </button>
                             </div>
+                        </div>
+                    </div>
+                </>
+            )}
+
+            {/* Editor para modificar el precio de una compra histórica */}
+            {priceEditor && (
+                <>
+                    <div
+                        className="fixed inset-0 z-50 bg-black/40 animate-fade-in"
+                        onClick={closePriceEditor}
+                    />
+                    <div className="fixed inset-x-0 bottom-0 z-50 sm:inset-0 sm:flex sm:items-center sm:justify-center sm:p-4 pointer-events-none">
+                        <div className="glass-strong rounded-t-[2rem] sm:rounded-[2rem] w-full sm:max-w-md mx-auto p-6 pb-8 pointer-events-auto max-h-[92dvh] overflow-y-auto animate-scale-in">
+                            <div className="flex items-start justify-between gap-3">
+                                <div className="min-w-0">
+                                    <h3 className="text-xl font-bold">Modificar precio</h3>
+                                    <p className="text-sm text-black/60 dark:text-white/60 truncate">
+                                        {priceEditor.item.name}
+                                    </p>
+                                    <p className="text-xs text-black/55 dark:text-white/55 mt-0.5">
+                                        {priceEditor.displayDate} · {priceEditor.storeName}
+                                        {(priceEditor.item.unitPrice || 0) > 0
+                                            ? <> · ahora {formatCurrency(priceEditor.item.unitPrice || 0)}</>
+                                            : <> · ahora sin precio</>}
+                                    </p>
+                                </div>
+                                <button
+                                    type="button"
+                                    onClick={closePriceEditor}
+                                    disabled={savingPrice}
+                                    className="shrink-0 min-w-[44px] min-h-[44px] flex items-center justify-center rounded-full bg-black/5 dark:bg-white/10 hover:bg-black/10 dark:hover:bg-white/20 transition-colors active:scale-95 disabled:opacity-50 cursor-pointer"
+                                    aria-label="Cerrar"
+                                >
+                                    <X size={18} />
+                                </button>
+                            </div>
+
+                            {/* Modo: precio del paquete o precio por kg/L del anaquel */}
+                            <div className="grid grid-cols-2 gap-1 p-1 rounded-full bg-black/5 dark:bg-white/10 mt-4" role="tablist" aria-label="Modo de precio">
+                                <button
+                                    type="button"
+                                    role="tab"
+                                    aria-selected={priceMode === 'paquete'}
+                                    onClick={() => { setPriceMode('paquete'); setPriceError(''); }}
+                                    className={`min-h-[44px] rounded-full text-sm font-semibold transition-all cursor-pointer ${priceMode === 'paquete' ? 'gradient-primary text-white shadow-md' : 'text-black/70 dark:text-white/70'}`}
+                                >
+                                    Precio del paquete
+                                </button>
+                                <button
+                                    type="button"
+                                    role="tab"
+                                    aria-selected={priceMode === 'anaquel'}
+                                    onClick={() => { setPriceMode('anaquel'); setPriceError(''); }}
+                                    className={`min-h-[44px] rounded-full text-sm font-semibold transition-all cursor-pointer ${priceMode === 'anaquel' ? 'gradient-primary text-white shadow-md' : 'text-black/70 dark:text-white/70'}`}
+                                >
+                                    Precio por kg / L
+                                </button>
+                            </div>
+
+                            {priceMode === 'paquete' ? (
+                                <div className="mt-4">
+                                    <label className="text-xs font-semibold uppercase tracking-wider text-black/55 dark:text-white/55" htmlFor="historical-price">
+                                        Precio correcto
+                                    </label>
+                                    <div className="flex items-center gap-2 mt-2">
+                                        <input
+                                            id="historical-price"
+                                            type="text"
+                                            inputMode="decimal"
+                                            value={priceValue}
+                                            onChange={(e) => { setPriceValue(e.target.value); setPriceError(''); }}
+                                            onKeyDown={(e) => {
+                                                if (e.key === 'Enter') handlePriceSave();
+                                                if (e.key === 'Escape') closePriceEditor();
+                                            }}
+                                            placeholder="0,00"
+                                            className="input-field flex-1 !py-3.5 text-2xl font-bold text-center"
+                                            autoFocus
+                                        />
+                                        <span className="text-xl text-black/55 dark:text-white/55">€</span>
+                                    </div>
+                                </div>
+                            ) : (
+                                <div className="mt-4 space-y-3">
+                                    <p className="text-xs text-black/55 dark:text-white/55">
+                                        Copia el precio por kilo o litro que decía el anaquel y el tamaño de la presentación. Calculamos el precio del paquete.
+                                    </p>
+                                    <div>
+                                        <label className="text-xs font-semibold uppercase tracking-wider text-black/55 dark:text-white/55" htmlFor="historical-anaquel-price">
+                                            Precio por {anaquelBaseUnit} en el anaquel
+                                        </label>
+                                        <div className="flex items-center gap-2 mt-2">
+                                            <input
+                                                id="historical-anaquel-price"
+                                                type="text"
+                                                inputMode="decimal"
+                                                value={anaquel.pricePer}
+                                                onChange={(e) => { setAnaquel(a => ({ ...a, pricePer: e.target.value })); setPriceError(''); }}
+                                                placeholder="0,00"
+                                                className="input-field flex-1 !py-3 text-xl font-bold text-center"
+                                                autoFocus
+                                            />
+                                            <span className="text-black/55 dark:text-white/55">€ / {anaquelBaseUnit}</span>
+                                        </div>
+                                    </div>
+                                    <div>
+                                        <label className="text-xs font-semibold uppercase tracking-wider text-black/55 dark:text-white/55" htmlFor="historical-anaquel-size">
+                                            Tamaño de la presentación
+                                        </label>
+                                        <div className="flex items-center gap-2 mt-2">
+                                            <input
+                                                id="historical-anaquel-size"
+                                                type="text"
+                                                inputMode="decimal"
+                                                value={anaquel.size}
+                                                onChange={(e) => { setAnaquel(a => ({ ...a, size: e.target.value })); setPriceError(''); }}
+                                                placeholder="750"
+                                                className="input-field flex-1 !py-3 text-xl font-bold text-center"
+                                            />
+                                            <div className="flex gap-1">
+                                                {(['g', 'kg', 'ml', 'L'] as const).map(u => (
+                                                    <button
+                                                        key={u}
+                                                        type="button"
+                                                        onClick={() => setAnaquel(a => ({ ...a, sizeUnit: u }))}
+                                                        className={`min-w-[44px] min-h-[44px] px-3 rounded-full text-sm font-semibold transition-all cursor-pointer ${anaquel.sizeUnit === u ? 'gradient-primary text-white shadow-md' : 'glass text-black/70 dark:text-white/70'}`}
+                                                    >
+                                                        {u}
+                                                    </button>
+                                                ))}
+                                            </div>
+                                        </div>
+                                    </div>
+                                    <p className="text-center">
+                                        <span className="text-2xl font-bold text-accent-600 dark:text-accent-400">{formatCurrency(anaquelPackagePrice)}</span>
+                                        <span className="block text-xs text-black/55 dark:text-white/55 mt-0.5">
+                                            {formatCurrency(parsePriceInput(anaquel.pricePer))} / {anaquelBaseUnit} × {anaquel.size || 0} {anaquel.sizeUnit}
+                                        </span>
+                                    </p>
+                                </div>
+                            )}
+
+                            {priceError && (
+                                <p className="text-sm font-semibold text-danger-500 mt-3">{priceError}</p>
+                            )}
+                            <p className="text-xs text-black/55 dark:text-white/55 mt-3">
+                                Solo cambia esta compra; las demás compras del producto no se tocan.
+                            </p>
+
+                            <div className="flex gap-2 mt-5">
+                                <button
+                                    type="button"
+                                    onClick={closePriceEditor}
+                                    disabled={savingPrice}
+                                    className="flex-1 min-h-[44px] px-4 rounded-full bg-black/5 dark:bg-white/10 font-semibold text-sm hover:bg-black/10 dark:hover:bg-white/20 transition-colors active:scale-95 disabled:opacity-50 cursor-pointer"
+                                >
+                                    Cancelar
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={handlePriceSave}
+                                    disabled={savingPrice}
+                                    className="flex-1 min-h-[44px] px-4 rounded-full bg-primary-500 text-white font-semibold text-sm hover:bg-primary-600 transition-colors active:scale-95 disabled:opacity-50 cursor-pointer flex items-center justify-center gap-2"
+                                >
+                                    {savingPrice && <Loader2 size={16} className="animate-spin" />}
+                                    Guardar
+                                </button>
+                            </div>
+
+                            {/* Dejar sin precio: explícito y con confirmación */}
+                            {(priceEditor.item.unitPrice || 0) > 0 && (
+                                <div className="mt-4 pt-4 border-t border-black/10 dark:border-white/10">
+                                    {!confirmingNoPrice ? (
+                                        <button
+                                            type="button"
+                                            onClick={() => setConfirmingNoPrice(true)}
+                                            disabled={savingPrice}
+                                            className="w-full min-h-[44px] px-4 rounded-full text-sm font-semibold text-danger-500 hover:bg-danger-500/10 transition-colors active:scale-95 disabled:opacity-50 cursor-pointer"
+                                        >
+                                            Dejar sin precio
+                                        </button>
+                                    ) : (
+                                        <div>
+                                            <p className="text-sm text-center text-black/70 dark:text-white/70">
+                                                Esta compra dejará de contar en los cálculos. Podrás ponerle precio después desde aquí.
+                                            </p>
+                                            <div className="flex gap-2 mt-3">
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setConfirmingNoPrice(false)}
+                                                    disabled={savingPrice}
+                                                    className="flex-1 min-h-[44px] px-4 rounded-full bg-black/5 dark:bg-white/10 font-semibold text-sm hover:bg-black/10 dark:hover:bg-white/20 transition-colors active:scale-95 disabled:opacity-50 cursor-pointer"
+                                                >
+                                                    Mejor no
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    onClick={handleNoPrice}
+                                                    disabled={savingPrice}
+                                                    className="flex-1 min-h-[44px] px-4 rounded-full bg-danger-500 text-white font-semibold text-sm hover:bg-danger-600 transition-colors active:scale-95 disabled:opacity-50 cursor-pointer flex items-center justify-center gap-2"
+                                                >
+                                                    {savingPrice && <Loader2 size={16} className="animate-spin" />}
+                                                    Sí, sin precio
+                                                </button>
+                                            </div>
+                                        </div>
+                                    )}
+                                </div>
+                            )}
                         </div>
                     </div>
                 </>
