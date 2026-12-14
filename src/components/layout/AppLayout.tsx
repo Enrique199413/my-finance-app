@@ -9,7 +9,7 @@ export default function AppLayout() {
     return (
         <div className="flex min-h-screen">
             <Sidebar />
-            <main className="flex-1 lg:p-8 p-4 pt-16 lg:pt-8 overflow-hidden relative">
+            <main className="flex-1 lg:p-8 p-4 pb-28 lg:pb-8 overflow-hidden relative">
                 <AnimatePresence mode="wait">
                     <motion.div
                         key={location.pathname}

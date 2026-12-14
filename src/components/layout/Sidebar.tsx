@@ -13,8 +13,6 @@ import {
     Monitor,
     ChevronLeft,
     ChevronRight,
-    Menu,
-    X,
     Globe,
     ChevronDown,
     Plus,
@@ -34,7 +32,6 @@ export default function Sidebar() {
     const { family, families, switchFamily } = useFamily();
     const navigate = useNavigate();
     const [collapsed, setCollapsed] = useState(false);
-    const [mobileOpen, setMobileOpen] = useState(false);
     const [familyDropdownOpen, setFamilyDropdownOpen] = useState(false);
 
     const handleSignOut = async () => {
@@ -119,7 +116,6 @@ export default function Sidebar() {
                     <NavLink
                         key={path}
                         to={path}
-                        onClick={() => setMobileOpen(false)}
                         className={({ isActive }) =>
                             `flex items-center gap-3 px-3 py-2.5 rounded-xl transition-all duration-200 group ${isActive
                                 ? 'bg-primary-500/10 text-primary-600 dark:text-primary-400 font-medium'
@@ -206,31 +202,13 @@ export default function Sidebar() {
 
     return (
         <>
-            {/* Mobile hamburger */}
-            <button
-                onClick={() => setMobileOpen(!mobileOpen)}
-                className="lg:hidden fixed top-4 left-4 z-50 p-2 rounded-xl bg-surface-light dark:bg-surface-dark shadow-lg cursor-pointer"
-            >
-                {mobileOpen ? <X size={20} /> : <Menu size={20} />}
-            </button>
-
-            {/* Mobile overlay */}
-            {mobileOpen && (
-                <div
-                    onClick={() => setMobileOpen(false)}
-                    className="lg:hidden fixed inset-0 bg-black/40 z-30 animate-fade-in"
-                />
-            )}
-
-            {/* Sidebar */}
+            {/* Desktop sidebar (glass) */}
             <aside
                 className={`
-          fixed lg:sticky top-0 left-0 h-screen z-40
-          bg-surface-light dark:bg-surface-dark
-          border-r border-gray-100 dark:border-primary-800/30
+          hidden lg:block sticky top-0 left-0 h-screen z-40 shrink-0
+          glass-strong border-r
           transition-all duration-300 ease-in-out
           ${collapsed ? 'w-[72px]' : 'w-64'}
-          ${mobileOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'}
         `}
             >
                 {sidebarContent}
@@ -243,6 +221,31 @@ export default function Sidebar() {
                     {collapsed ? <ChevronRight size={14} /> : <ChevronLeft size={14} />}
                 </button>
             </aside>
+
+            {/* Mobile bottom bar (floating glass) */}
+            <nav
+                aria-label="Principal"
+                className="lg:hidden fixed bottom-4 left-4 right-4 z-50 glass-strong rounded-full px-2 py-2"
+                style={{ paddingBottom: 'max(0.5rem, env(safe-area-inset-bottom))' }}
+            >
+                <div className="flex items-stretch justify-around">
+                    {navItems.map(({ path, icon: Icon, labelKey }) => (
+                        <NavLink
+                            key={path}
+                            to={path}
+                            className={({ isActive }) =>
+                                `flex flex-col items-center justify-center gap-0.5 min-w-[72px] min-h-[52px] px-4 py-1.5 rounded-full transition-all duration-200 ${isActive
+                                    ? 'bg-primary-500/90 text-white shadow-lg shadow-primary-500/40 font-semibold'
+                                    : 'text-black/70 dark:text-white/70'
+                                }`
+                            }
+                        >
+                            <Icon size={22} />
+                            <span className="text-[11px] leading-none">{t(labelKey)}</span>
+                        </NavLink>
+                    ))}
+                </div>
+            </nav>
         </>
     );
 }
