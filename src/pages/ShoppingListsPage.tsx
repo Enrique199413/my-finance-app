@@ -257,8 +257,12 @@ export default function ShoppingListsPage() {
         }).format(amount);
     };
 
-    const totalEstimate = activeList?.budget || items.reduce((sum, item) => sum + (item.amount || 0), 0);
+    const listTotal = items.reduce((sum, item) => sum + (item.amount || 0), 0);
+    const totalEstimate = activeList?.budget || listTotal;
     const totalSelected = items.filter(i => i.isChecked).reduce((sum, item) => sum + (item.amount || 0), 0);
+    const budget = activeList?.budget || 0;
+    const budgetRemaining = budget - totalSelected;
+    const overBudget = budget > 0 && budgetRemaining < 0;
     const progressPercent = totalEstimate === 0 ? 0 : Math.min(100, Math.round((totalSelected / totalEstimate) * 100));
 
     const pendingItems = items.filter(i => !i.isChecked);
@@ -516,19 +520,39 @@ export default function ShoppingListsPage() {
                                             </div>
 
                                             <div className="h-2.5 rounded-full bg-black/10 dark:bg-white/10 overflow-hidden">
-                                                <div className="bg-accent-500 h-full rounded-full transition-all duration-500 ease-out" style={{ width: `${progressPercent}%` }} />
+                                                <div className={`${overBudget ? 'bg-danger-500' : 'bg-accent-500'} h-full rounded-full transition-all duration-500 ease-out`} style={{ width: `${progressPercent}%` }} />
                                             </div>
 
-                                            <div className="flex flex-wrap gap-x-6 gap-y-1 text-sm">
-                                                <span className="text-black/60 dark:text-white/60">
-                                                    {activeList.budget ? 'Presupuesto ' : 'Estimado '}
-                                                    <span className="font-bold text-base">{formatCurrency(totalEstimate)}</span>
-                                                </span>
-                                                <span className="text-black/60 dark:text-white/60">
-                                                    En el carro{' '}
-                                                    <span className="font-bold text-base text-accent-600 dark:text-accent-400">{formatCurrency(totalSelected)}</span>
-                                                </span>
-                                            </div>
+                                            {budget > 0 ? (
+                                                <div className="flex flex-wrap items-baseline gap-x-6 gap-y-1 text-sm">
+                                                    <span className="text-black/60 dark:text-white/60">
+                                                        Presupuesto{' '}
+                                                        <span className="font-bold text-base text-black dark:text-white">{formatCurrency(budget)}</span>
+                                                    </span>
+                                                    <span className="text-black/60 dark:text-white/60">
+                                                        En el carro{' '}
+                                                        <span className={`font-bold text-base ${overBudget ? 'text-danger-500' : 'text-accent-600 dark:text-accent-400'}`}>{formatCurrency(totalSelected)}</span>
+                                                    </span>
+                                                    <span className={`font-semibold ${overBudget ? 'text-danger-500' : 'text-accent-600 dark:text-accent-400'}`}>
+                                                        {overBudget
+                                                            ? `Te pasaste por ${formatCurrency(Math.abs(budgetRemaining))}`
+                                                            : `Te quedan ${formatCurrency(budgetRemaining)}`}
+                                                    </span>
+                                                </div>
+                                            ) : (
+                                                <div className="flex flex-wrap items-baseline gap-x-6 gap-y-1 text-sm">
+                                                    <span className="text-black/60 dark:text-white/60">
+                                                        Llevas en el carro{' '}
+                                                        <span className="font-bold text-xl text-accent-600 dark:text-accent-400">{formatCurrency(totalSelected)}</span>
+                                                    </span>
+                                                    {listTotal > 0 && (
+                                                        <span className="text-black/60 dark:text-white/60">
+                                                            Total de la lista{' '}
+                                                            <span className="font-bold text-base text-black dark:text-white">{formatCurrency(listTotal)}</span>
+                                                        </span>
+                                                    )}
+                                                </div>
+                                            )}
                                         </div>
 
                                         {/* Items */}
