@@ -225,7 +225,7 @@ export default function Sidebar() {
             {/* Mobile bottom bar (floating glass) */}
             <nav
                 aria-label="Principal"
-                className="lg:hidden fixed bottom-4 left-4 right-4 z-50 glass-strong rounded-full px-2 py-2"
+                className="lg:hidden fixed bottom-[calc(1rem+env(safe-area-inset-bottom))] left-[calc(1rem+env(safe-area-inset-left))] right-[calc(1rem+env(safe-area-inset-right))] z-50 glass-strong rounded-full px-2 py-2"
                 style={{ paddingBottom: 'max(0.5rem, env(safe-area-inset-bottom))' }}
             >
                 <div className="flex items-stretch justify-around">

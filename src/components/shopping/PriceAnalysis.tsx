@@ -1143,7 +1143,7 @@ export const PriceAnalysis: React.FC<PriceAnalysisProps> = ({ familyId, complete
                         onClick={() => { if (!savingAlias) setRenamingProduct(null); }}
                     />
                     <div className="fixed inset-x-0 bottom-0 z-50 sm:inset-0 sm:flex sm:items-center sm:justify-center sm:p-4 pointer-events-none">
-                        <div className="glass-strong rounded-t-[2rem] sm:rounded-[2rem] w-full sm:max-w-md mx-auto p-6 pb-8 pointer-events-auto max-h-[92dvh] overflow-y-auto animate-scale-in">
+                        <div className="glass-strong rounded-t-[2rem] sm:rounded-[2rem] w-full sm:max-w-md mx-auto p-6 pb-[calc(2rem+env(safe-area-inset-bottom))] pointer-events-auto max-h-[92dvh] overflow-y-auto animate-scale-in">
                             <div className="flex items-start justify-between gap-3">
                                 <div className="min-w-0">
                                     <h3 className="text-xl font-bold">Renombrar producto</h3>
@@ -1252,7 +1252,7 @@ export const PriceAnalysis: React.FC<PriceAnalysisProps> = ({ familyId, complete
                         onClick={closePriceEditor}
                     />
                     <div className="fixed inset-x-0 bottom-0 z-50 sm:inset-0 sm:flex sm:items-center sm:justify-center sm:p-4 pointer-events-none">
-                        <div className="glass-strong rounded-t-[2rem] sm:rounded-[2rem] w-full sm:max-w-md mx-auto p-6 pb-8 pointer-events-auto max-h-[92dvh] overflow-y-auto animate-scale-in">
+                        <div className="glass-strong rounded-t-[2rem] sm:rounded-[2rem] w-full sm:max-w-md mx-auto p-6 pb-[calc(2rem+env(safe-area-inset-bottom))] pointer-events-auto max-h-[92dvh] overflow-y-auto animate-scale-in">
                             <div className="flex items-start justify-between gap-3">
                                 <div className="min-w-0">
                                     <h3 className="text-xl font-bold">Modificar precio</h3>
