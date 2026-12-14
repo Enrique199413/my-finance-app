@@ -42,6 +42,11 @@ export const PriceAnalysis: React.FC<PriceAnalysisProps> = ({ familyId, complete
     const [savingAlias, setSavingAlias] = useState(false);
     const [choosingPair, setChoosingPair] = useState<string | null>(null);
 
+    // Renombrar un producto (p. ej. mal escrito) sin reescribir el
+    // historial: se guarda como alias confirmado, igual que una fusión.
+    const [renamingProduct, setRenamingProduct] = useState<{ key: string; name: string } | null>(null);
+    const [renameValue, setRenameValue] = useState('');
+
     // Editing State
     const [editingItemId, setEditingItemId] = useState<string | null>(null);
     const [editingName, setEditingName] = useState('');
@@ -151,6 +156,7 @@ export const PriceAnalysis: React.FC<PriceAnalysisProps> = ({ familyId, complete
                 const last = priced[priced.length - 1].unitPrice || 0;
                 if (first === last) return null;
                 return {
+                    key: p.key,
                     name: p.originalName,
                     first,
                     last,
@@ -171,19 +177,21 @@ export const PriceAnalysis: React.FC<PriceAnalysisProps> = ({ familyId, complete
         return productStats.find(p => p.key === key) || null;
     }, [selectedProductName, productStats, aliasData]);
 
-    // Posibles duplicados: solo sugerencias, decide el usuario
-    const duplicateSuggestions = useMemo(() => {
-        if (!aliasesReady) return [];
+    // Último precio registrado de un grupo de producto
+    const lastPriceFor = (groupItems: ShoppingListItem[]) => {
         const listDate = (item: ShoppingListItem) => {
             const list = completedLists.find(l => l.id === item.listId);
             return (list?.completedAt || item.createdAt).getTime();
         };
-        const lastPrice = (groupItems: ShoppingListItem[]) => {
-            const priced = groupItems
-                .filter(i => (i.unitPrice || 0) > 0)
-                .sort((a, b) => listDate(a) - listDate(b));
-            return priced.length > 0 ? (priced[priced.length - 1].unitPrice || 0) : 0;
-        };
+        const priced = groupItems
+            .filter(i => (i.unitPrice || 0) > 0)
+            .sort((a, b) => listDate(a) - listDate(b));
+        return priced.length > 0 ? (priced[priced.length - 1].unitPrice || 0) : 0;
+    };
+
+    // Posibles duplicados: solo sugerencias, decide el usuario
+    const duplicateSuggestions = useMemo(() => {
+        if (!aliasesReady) return [];
 
         const suggestions: {
             pairKey: string;
@@ -206,8 +214,8 @@ export const PriceAnalysis: React.FC<PriceAnalysisProps> = ({ familyId, complete
                     pairKey,
                     a,
                     b,
-                    lastPriceA: lastPrice(a.items),
-                    lastPriceB: lastPrice(b.items),
+                    lastPriceA: lastPriceFor(a.items),
+                    lastPriceB: lastPriceFor(b.items),
                     similarity,
                 });
             }
@@ -225,16 +233,80 @@ export const PriceAnalysis: React.FC<PriceAnalysisProps> = ({ familyId, complete
         [aliasData]
     );
 
-    const persistAliasData = async (next: ProductAliasData, successMessage: string) => {
+    // Llenado rápido al renombrar: productos que ya existen en el
+    // historial y coinciden con lo escrito (comparación normalizada).
+    // Desde el inicio sugiere parecidos al nombre actual. Tocar una
+    // sugerencia solo la pone en el campo; nada se aplica sin Guardar.
+    const renameSuggestions = useMemo(() => {
+        if (!renamingProduct) return [];
+        const query = renameValue.trim();
+        const querySearch = normalizeSearchText(query);
+        const queryKey = normalizeProductName(query);
+
+        return productStats
+            .filter(p => p.key !== renamingProduct.key)
+            .map(p => {
+                const nameSearch = normalizeSearchText(p.originalName);
+                let score = 0;
+                if (!query) {
+                    score = 1;
+                } else if (normalizeProductName(p.originalName) === queryKey) {
+                    score = 4;
+                } else if (nameSearch.startsWith(querySearch)) {
+                    score = 3;
+                } else if (nameSearch.includes(querySearch) || querySearch.includes(nameSearch)) {
+                    score = 2;
+                } else if (duplicateSimilarity(p.originalName, query) !== null) {
+                    score = 1;
+                }
+                return { product: p, score, lastPrice: lastPriceFor(p.items) };
+            })
+            .filter(s => s.score > 0)
+            .sort((a, b) => b.score - a.score || b.product.count - a.product.count)
+            .slice(0, 8);
+    }, [renamingProduct, renameValue, productStats, completedLists]);
+
+    // Si el nombre nuevo ya es otro producto, renombrar = homologar con él
+    const findRenameTarget = (newName: string): string | null => {
+        if (!renamingProduct) return null;
+        const newKey = normalizeProductName(newName);
+        if (newKey === renamingProduct.key) return null;
+        const targetGroup = productStats.find(p =>
+            p.key !== renamingProduct.key &&
+            (p.key === canonicalKeyFor(newName, aliasData) ||
+                normalizeProductName(p.originalName) === newKey)
+        );
+        if (targetGroup) return targetGroup.originalName;
+        // Nombre que ya es alias confirmado de otro producto
+        if (canonicalKeyFor(newName, aliasData) !== renamingProduct.key) {
+            return canonicalNameFor(newName, aliasData);
+        }
+        return null;
+    };
+
+    // El nombre escrito ya pertenece a este mismo producto (es una de
+    // sus variantes): no hay nada que renombrar ni homologar.
+    const renameAlreadySame = renamingProduct !== null &&
+        renameValue.trim() !== '' &&
+        normalizeProductName(renameValue) !== renamingProduct.key &&
+        canonicalKeyFor(renameValue.trim(), aliasData) === renamingProduct.key;
+
+    const renameTarget = renamingProduct && renameValue.trim() && !renameAlreadySame
+        ? findRenameTarget(renameValue.trim())
+        : null;
+
+    const persistAliasData = async (next: ProductAliasData, successMessage: string): Promise<boolean> => {
         setSavingAlias(true);
         try {
             await saveProductAliases(familyId, next);
             setAliasData(next);
             setChoosingPair(null);
             toast.success(successMessage);
+            return true;
         } catch (error) {
             console.error('Error saving product aliases:', error);
             toast.error('No se pudo guardar. Inténtalo de nuevo.');
+            return false;
         } finally {
             setSavingAlias(false);
         }
@@ -274,6 +346,60 @@ export const PriceAnalysis: React.FC<PriceAnalysisProps> = ({ familyId, complete
             `«${aliasName}» vuelve a ser un producto aparte`
         );
     };
+
+    const openRename = (key: string, name: string) => {
+        setRenamingProduct({ key, name });
+        setRenameValue(name);
+    };
+
+    // Guardar el renombrado reutiliza los alias cifrados: el historial
+    // no se reescribe y se puede deshacer desde "Productos homologados
+    // por ti" -> Separar. Solo se aplica al tocar Guardar.
+    const handleRenameSave = async () => {
+        if (!renamingProduct || savingAlias) return;
+        const newName = renameValue.trim();
+        if (!newName || newName === renamingProduct.name || renameAlreadySame) {
+            return;
+        }
+
+        const target = findRenameTarget(newName);
+        const canonical = target ?? newName;
+        const aliases = { ...aliasData.aliases };
+        // Un solo alias nuevo: las variantes que ya apuntaban al nombre
+        // viejo siguen la cadena hasta el nuevo, y Separar este alias
+        // restaura el producto tal como estaba.
+        aliases[renamingProduct.key] = { canonical, aliasName: renamingProduct.name };
+
+        const saved = await persistAliasData(
+            { aliases, rejected: aliasData.rejected },
+            target
+                ? `«${renamingProduct.name}» ahora se agrupa como «${canonical}»`
+                : `«${renamingProduct.name}» ahora se muestra como «${newName}»`
+        );
+        if (!saved) return;
+
+        // Si el detalle abierto era este producto, sigue al nombre nuevo
+        if (selectedProductName &&
+            canonicalKeyFor(selectedProductName, aliasData) === renamingProduct.key) {
+            setSelectedProductName(canonical);
+            setSearchQuery(canonical);
+        }
+        setRenamingProduct(null);
+    };
+
+    // Botón lápiz para renombrar; solo con los alias cargados, para no
+    // sobrescribir homologaciones guardadas si no se pudieron leer.
+    const renderRenameButton = (key: string, name: string) => aliasesReady ? (
+        <button
+            type="button"
+            onClick={() => openRename(key, name)}
+            className="shrink-0 min-w-[44px] min-h-[44px] flex items-center justify-center rounded-full text-black/45 dark:text-white/45 hover:bg-black/5 dark:hover:bg-white/10 hover:text-primary-600 dark:hover:text-primary-300 transition-colors active:scale-95 cursor-pointer"
+            aria-label={`Renombrar ${name}`}
+            title="Renombrar"
+        >
+            <Edit2 size={16} />
+        </button>
+    ) : null;
 
     // Chart Data
     const chartData = useMemo(() => {
@@ -416,16 +542,18 @@ export const PriceAnalysis: React.FC<PriceAnalysisProps> = ({ familyId, complete
                 {searchQuery && !selectedProductName && (
                     <div className="absolute top-full mt-2 w-full glass-strong rounded-3xl z-20 max-h-72 overflow-y-auto animate-scale-in">
                         {searchResults.map((p) => (
-                            <button
-                                key={p.originalName}
-                                onClick={() => selectProduct(p.originalName)}
-                                className="w-full text-left px-5 py-3.5 hover:bg-white/50 dark:hover:bg-white/10 transition-colors flex justify-between items-center gap-3 cursor-pointer"
-                            >
-                                <span className="font-medium truncate">{p.originalName}</span>
-                                <span className="text-xs shrink-0 text-black/60 dark:text-white/60 bg-black/5 dark:bg-white/10 px-2.5 py-1 rounded-full">
-                                    Comprado {p.count} {p.count === 1 ? 'vez' : 'veces'}
-                                </span>
-                            </button>
+                            <div key={p.key} className="flex items-center hover:bg-white/50 dark:hover:bg-white/10 transition-colors pr-2">
+                                <button
+                                    onClick={() => selectProduct(p.originalName)}
+                                    className="flex-1 min-w-0 text-left pl-5 pr-2 py-3.5 flex justify-between items-center gap-3 cursor-pointer"
+                                >
+                                    <span className="font-medium truncate">{p.originalName}</span>
+                                    <span className="text-xs shrink-0 text-black/60 dark:text-white/60 bg-black/5 dark:bg-white/10 px-2.5 py-1 rounded-full">
+                                        Comprado {p.count} {p.count === 1 ? 'vez' : 'veces'}
+                                    </span>
+                                </button>
+                                {renderRenameButton(p.key, p.originalName)}
+                            </div>
                         ))}
                         {searchResults.length === 0 && (
                             <div className="px-5 py-4 text-black/60 dark:text-white/60 text-sm">
@@ -449,10 +577,10 @@ export const PriceAnalysis: React.FC<PriceAnalysisProps> = ({ familyId, complete
                         ) : (
                             <div className="space-y-1">
                                 {biggestRises.map((c) => (
+                                    <div key={c.key} className="flex items-center rounded-2xl hover:bg-white/50 dark:hover:bg-white/10 transition-colors pr-1">
                                     <button
-                                        key={c.name}
                                         onClick={() => selectProduct(c.name)}
-                                        className="w-full text-left px-3 py-2.5 rounded-2xl hover:bg-white/50 dark:hover:bg-white/10 transition-colors flex items-center justify-between gap-3 cursor-pointer"
+                                        className="flex-1 min-w-0 text-left pl-3 pr-2 py-2.5 flex items-center justify-between gap-3 cursor-pointer"
                                     >
                                         <span className="min-w-0">
                                             <span className="block font-medium truncate">{c.name}</span>
@@ -462,6 +590,8 @@ export const PriceAnalysis: React.FC<PriceAnalysisProps> = ({ familyId, complete
                                         </span>
                                         <span className="shrink-0 font-bold text-danger-500">▲ {c.percent.toFixed(0)}%</span>
                                     </button>
+                                    {renderRenameButton(c.key, c.name)}
+                                    </div>
                                 ))}
                             </div>
                         )}
@@ -477,10 +607,10 @@ export const PriceAnalysis: React.FC<PriceAnalysisProps> = ({ familyId, complete
                         ) : (
                             <div className="space-y-1">
                                 {biggestDrops.map((c) => (
+                                    <div key={c.key} className="flex items-center rounded-2xl hover:bg-white/50 dark:hover:bg-white/10 transition-colors pr-1">
                                     <button
-                                        key={c.name}
                                         onClick={() => selectProduct(c.name)}
-                                        className="w-full text-left px-3 py-2.5 rounded-2xl hover:bg-white/50 dark:hover:bg-white/10 transition-colors flex items-center justify-between gap-3 cursor-pointer"
+                                        className="flex-1 min-w-0 text-left pl-3 pr-2 py-2.5 flex items-center justify-between gap-3 cursor-pointer"
                                     >
                                         <span className="min-w-0">
                                             <span className="block font-medium truncate">{c.name}</span>
@@ -490,6 +620,8 @@ export const PriceAnalysis: React.FC<PriceAnalysisProps> = ({ familyId, complete
                                         </span>
                                         <span className="shrink-0 font-bold text-accent-600 dark:text-accent-400">▼ {Math.abs(c.percent).toFixed(0)}%</span>
                                     </button>
+                                    {renderRenameButton(c.key, c.name)}
+                                    </div>
                                 ))}
                             </div>
                         )}
@@ -524,7 +656,10 @@ export const PriceAnalysis: React.FC<PriceAnalysisProps> = ({ familyId, complete
                                     <div className="grid grid-cols-2 gap-3">
                                         {[{ group: sug.a, price: sug.lastPriceA }, { group: sug.b, price: sug.lastPriceB }].map(({ group, price }) => (
                                             <div key={group.key} className="min-w-0">
-                                                <p className="font-medium truncate">{group.originalName}</p>
+                                                <div className="flex items-center gap-1">
+                                                    <p className="font-medium truncate flex-1 min-w-0">{group.originalName}</p>
+                                                    {renderRenameButton(group.key, group.originalName)}
+                                                </div>
                                                 <p className="text-xs text-black/55 dark:text-white/55">
                                                     Comprado {group.count} {group.count === 1 ? 'vez' : 'veces'}
                                                     {price > 0 && <> · último {formatCurrency(price)}</>}
@@ -630,16 +765,18 @@ export const PriceAnalysis: React.FC<PriceAnalysisProps> = ({ familyId, complete
                         ) : (
                             <div className="space-y-1">
                                 {mostBought.map((p) => (
-                                    <button
-                                        key={p.originalName}
-                                        onClick={() => selectProduct(p.originalName)}
-                                        className="w-full text-left px-3 py-2.5 rounded-2xl hover:bg-white/50 dark:hover:bg-white/10 transition-colors flex justify-between items-center gap-3 cursor-pointer"
-                                    >
-                                        <span className="font-medium truncate">{p.originalName}</span>
-                                        <span className="text-xs font-bold shrink-0 bg-primary-500/15 text-primary-600 dark:text-primary-300 px-2.5 py-1 rounded-full">
-                                            x{p.count}
-                                        </span>
-                                    </button>
+                                    <div key={p.key} className="flex items-center rounded-2xl hover:bg-white/50 dark:hover:bg-white/10 transition-colors pr-1">
+                                        <button
+                                            onClick={() => selectProduct(p.originalName)}
+                                            className="flex-1 min-w-0 text-left pl-3 pr-2 py-2.5 flex justify-between items-center gap-3 cursor-pointer"
+                                        >
+                                            <span className="font-medium truncate">{p.originalName}</span>
+                                            <span className="text-xs font-bold shrink-0 bg-primary-500/15 text-primary-600 dark:text-primary-300 px-2.5 py-1 rounded-full">
+                                                x{p.count}
+                                            </span>
+                                        </button>
+                                        {renderRenameButton(p.key, p.originalName)}
+                                    </div>
                                 ))}
                             </div>
                         )}
@@ -657,13 +794,15 @@ export const PriceAnalysis: React.FC<PriceAnalysisProps> = ({ familyId, complete
                         ) : (
                             <div className="space-y-1">
                                 {boughtOnce.map((p) => (
-                                    <button
-                                        key={p.originalName}
-                                        onClick={() => selectProduct(p.originalName)}
-                                        className="w-full text-left px-3 py-2.5 rounded-2xl hover:bg-white/50 dark:hover:bg-white/10 transition-colors cursor-pointer"
-                                    >
-                                        <span className="font-medium truncate block">{p.originalName}</span>
-                                    </button>
+                                    <div key={p.key} className="flex items-center rounded-2xl hover:bg-white/50 dark:hover:bg-white/10 transition-colors pr-1">
+                                        <button
+                                            onClick={() => selectProduct(p.originalName)}
+                                            className="flex-1 min-w-0 text-left pl-3 pr-2 py-2.5 cursor-pointer"
+                                        >
+                                            <span className="font-medium truncate block">{p.originalName}</span>
+                                        </button>
+                                        {renderRenameButton(p.key, p.originalName)}
+                                    </div>
                                 ))}
                             </div>
                         )}
@@ -679,18 +818,23 @@ export const PriceAnalysis: React.FC<PriceAnalysisProps> = ({ familyId, complete
                     </h3>
                     <div className="flex flex-wrap gap-2 max-h-[300px] overflow-y-auto">
                         {productStats.map((p) => (
-                            <button
-                                key={p.originalName}
-                                onClick={() => selectProduct(p.originalName)}
-                                className="text-sm px-3.5 py-2 rounded-full bg-white/50 dark:bg-white/10 hover:bg-white/80 dark:hover:bg-white/20 border border-white/50 dark:border-white/10 transition-colors flex items-center gap-2 cursor-pointer"
+                            <span
+                                key={p.key}
+                                className="text-sm pl-3.5 pr-1 min-h-[44px] rounded-full bg-white/50 dark:bg-white/10 hover:bg-white/80 dark:hover:bg-white/20 border border-white/50 dark:border-white/10 transition-colors inline-flex items-center gap-1"
                             >
-                                <span>{p.originalName}</span>
-                                {p.count > 1 && (
-                                    <span className="text-[10px] font-bold bg-primary-500/15 px-1.5 py-0.5 rounded-md text-primary-600 dark:text-primary-300">
-                                        {p.count}
-                                    </span>
-                                )}
-                            </button>
+                                <button
+                                    onClick={() => selectProduct(p.originalName)}
+                                    className="flex items-center gap-2 py-2 cursor-pointer"
+                                >
+                                    <span>{p.originalName}</span>
+                                    {p.count > 1 && (
+                                        <span className="text-[10px] font-bold bg-primary-500/15 px-1.5 py-0.5 rounded-md text-primary-600 dark:text-primary-300">
+                                            {p.count}
+                                        </span>
+                                    )}
+                                </button>
+                                {renderRenameButton(p.key, p.originalName)}
+                            </span>
                         ))}
                     </div>
                 </div>
@@ -711,7 +855,17 @@ export const PriceAnalysis: React.FC<PriceAnalysisProps> = ({ familyId, complete
                             <ArrowLeft size={20} />
                             <span className="font-semibold text-sm">Volver</span>
                         </button>
-                        <h2 className="text-2xl font-bold ml-1 truncate">{selectedGroup.originalName}</h2>
+                        <h2 className="text-2xl font-bold ml-1 truncate flex-1 min-w-0">{selectedGroup.originalName}</h2>
+                        {aliasesReady && (
+                            <button
+                                type="button"
+                                onClick={() => openRename(selectedGroup.key, selectedGroup.originalName)}
+                                className="shrink-0 min-h-[44px] px-4 rounded-full bg-black/5 dark:bg-white/10 font-semibold text-sm flex items-center gap-2 hover:bg-black/10 dark:hover:bg-white/20 transition-colors active:scale-95 cursor-pointer"
+                            >
+                                <Edit2 size={15} />
+                                Renombrar
+                            </button>
+                        )}
                     </div>
 
                     {/* Stats Header */}
@@ -863,6 +1017,115 @@ export const PriceAnalysis: React.FC<PriceAnalysisProps> = ({ familyId, complete
                         </div>
                     </div>
                 </div>
+            )}
+
+            {/* Editor para renombrar un producto, con llenado rápido */}
+            {renamingProduct && (
+                <>
+                    <div
+                        className="fixed inset-0 z-50 bg-black/40 animate-fade-in"
+                        onClick={() => { if (!savingAlias) setRenamingProduct(null); }}
+                    />
+                    <div className="fixed inset-x-0 bottom-0 z-50 sm:inset-0 sm:flex sm:items-center sm:justify-center sm:p-4 pointer-events-none">
+                        <div className="glass-strong rounded-t-[2rem] sm:rounded-[2rem] w-full sm:max-w-md mx-auto p-6 pb-8 pointer-events-auto max-h-[92dvh] overflow-y-auto animate-scale-in">
+                            <div className="flex items-start justify-between gap-3">
+                                <div className="min-w-0">
+                                    <h3 className="text-xl font-bold">Renombrar producto</h3>
+                                    <p className="text-sm text-black/60 dark:text-white/60 truncate">
+                                        Ahora se llama «{renamingProduct.name}»
+                                    </p>
+                                </div>
+                                <button
+                                    type="button"
+                                    onClick={() => setRenamingProduct(null)}
+                                    disabled={savingAlias}
+                                    className="shrink-0 min-w-[44px] min-h-[44px] flex items-center justify-center rounded-full bg-black/5 dark:bg-white/10 hover:bg-black/10 dark:hover:bg-white/20 transition-colors active:scale-95 disabled:opacity-50 cursor-pointer"
+                                    aria-label="Cerrar"
+                                >
+                                    <X size={18} />
+                                </button>
+                            </div>
+
+                            <input
+                                type="text"
+                                value={renameValue}
+                                onChange={(e) => setRenameValue(e.target.value)}
+                                onKeyDown={(e) => {
+                                    if (e.key === 'Enter') handleRenameSave();
+                                    if (e.key === 'Escape' && !savingAlias) setRenamingProduct(null);
+                                }}
+                                placeholder="Nombre correcto del producto"
+                                className="input-field w-full !py-3.5 mt-4 text-base"
+                                autoFocus
+                            />
+
+                            {/* Llenado rápido con productos que ya existen */}
+                            <p className="text-xs font-semibold uppercase tracking-wider text-black/55 dark:text-white/55 mt-4 mb-2">
+                                Ya tienes estos productos
+                            </p>
+                            {renameSuggestions.length === 0 ? (
+                                <p className="text-sm text-black/60 dark:text-white/60 py-1">
+                                    Sin coincidencias con lo escrito. Puedes guardarlo como nombre nuevo.
+                                </p>
+                            ) : (
+                                <div className="space-y-1 max-h-56 overflow-y-auto">
+                                    {renameSuggestions.map(({ product, lastPrice }) => (
+                                        <button
+                                            key={product.key}
+                                            type="button"
+                                            onClick={() => setRenameValue(product.originalName)}
+                                            className={`w-full min-h-[44px] text-left px-3.5 py-2.5 rounded-2xl transition-colors flex items-center justify-between gap-3 cursor-pointer ${
+                                                renameValue.trim() === product.originalName
+                                                    ? 'bg-primary-500/15 border border-primary-500/30'
+                                                    : 'hover:bg-white/50 dark:hover:bg-white/10 border border-transparent'
+                                            }`}
+                                        >
+                                            <span className="font-medium truncate">{product.originalName}</span>
+                                            <span className="text-xs shrink-0 text-black/55 dark:text-white/55">
+                                                Comprado {product.count} {product.count === 1 ? 'vez' : 'veces'}
+                                                {lastPrice > 0 && <> · último {formatCurrency(lastPrice)}</>}
+                                            </span>
+                                        </button>
+                                    ))}
+                                </div>
+                            )}
+
+                            {renameAlreadySame && (
+                                <p className="text-sm font-semibold text-danger-500 mt-3">
+                                    Ese nombre ya es este mismo producto, no hay nada que cambiar.
+                                </p>
+                            )}
+                            {renameTarget && (
+                                <p className="text-sm font-semibold text-primary-600 dark:text-primary-300 mt-3">
+                                    Se homologará con «{renameTarget}»: contarán como el mismo producto.
+                                </p>
+                            )}
+                            <p className="text-xs text-black/55 dark:text-white/55 mt-3">
+                                El historial no se reescribe; el nombre nuevo se aplica en el análisis y puedes deshacerlo.
+                            </p>
+
+                            <div className="flex gap-2 mt-5">
+                                <button
+                                    type="button"
+                                    onClick={() => setRenamingProduct(null)}
+                                    disabled={savingAlias}
+                                    className="flex-1 min-h-[44px] px-4 rounded-full bg-black/5 dark:bg-white/10 font-semibold text-sm hover:bg-black/10 dark:hover:bg-white/20 transition-colors active:scale-95 disabled:opacity-50 cursor-pointer"
+                                >
+                                    Cancelar
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={handleRenameSave}
+                                    disabled={savingAlias || !renameValue.trim() || renameValue.trim() === renamingProduct.name || renameAlreadySame}
+                                    className="flex-1 min-h-[44px] px-4 rounded-full bg-primary-500 text-white font-semibold text-sm hover:bg-primary-600 transition-colors active:scale-95 disabled:opacity-50 cursor-pointer flex items-center justify-center gap-2"
+                                >
+                                    {savingAlias && <Loader2 size={16} className="animate-spin" />}
+                                    Guardar
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                </>
             )}
         </div>
     );
