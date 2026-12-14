@@ -30,6 +30,9 @@ export interface Family {
     currency: string;
     shoppingListUnits?: string[];
     isVaultEnabled?: boolean; // Indicates if E2EE has been turned on for this family
+    // Alias de productos confirmados por el usuario, cifrados con la
+    // llave de la bóveda (ver productAliases.service). Nunca en claro.
+    productAliasesEncrypted?: string;
     createdAt: Date;
 }
 

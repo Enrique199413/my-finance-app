@@ -3,7 +3,19 @@ import { useTranslation } from 'react-i18next';
 import { LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid } from 'recharts';
 import type { ShoppingList, ShoppingListItem } from '../../types';
 import { getItemsForListsOnce, updateShoppingListItem } from '../../services/shopping.service';
-import { Search, Loader2, TrendingUp, TrendingDown, Clock, Edit2, Check, X, Tag, ShoppingCart, List, ArrowLeft, Receipt, Package } from 'lucide-react';
+import {
+    loadProductAliases,
+    saveProductAliases,
+    normalizeProductName,
+    normalizeSearchText,
+    canonicalKeyFor,
+    canonicalNameFor,
+    duplicateSimilarity,
+    rejectedPairKey,
+    EMPTY_ALIAS_DATA,
+    type ProductAliasData,
+} from '../../services/productAliases.service';
+import { Search, Loader2, TrendingUp, TrendingDown, Clock, Edit2, Check, X, Tag, ShoppingCart, List, ArrowLeft, Receipt, Package, GitMerge, Unlink } from 'lucide-react';
 import { format } from 'date-fns';
 import { es, enUS } from 'date-fns/locale';
 import toast from 'react-hot-toast';
@@ -22,6 +34,13 @@ export const PriceAnalysis: React.FC<PriceAnalysisProps> = ({ familyId, complete
 
     const [searchQuery, setSearchQuery] = useState('');
     const [selectedProductName, setSelectedProductName] = useState<string | null>(null);
+
+    // Homologación de productos: alias confirmados por el usuario.
+    // Nada se fusiona automáticamente; cada fusión nace de un botón.
+    const [aliasData, setAliasData] = useState<ProductAliasData>(EMPTY_ALIAS_DATA);
+    const [aliasesReady, setAliasesReady] = useState(false);
+    const [savingAlias, setSavingAlias] = useState(false);
+    const [choosingPair, setChoosingPair] = useState<string | null>(null);
 
     // Editing State
     const [editingItemId, setEditingItemId] = useState<string | null>(null);
@@ -50,29 +69,65 @@ export const PriceAnalysis: React.FC<PriceAnalysisProps> = ({ familyId, complete
         }
     }, [familyId, completedLists]);
 
-    // Normalize name helper
-    const normalize = (name: string) => name.toLowerCase().trim();
+    // Cargar alias confirmados (cifrados en el doc de la familia)
+    useEffect(() => {
+        let cancelled = false;
+        loadProductAliases(familyId)
+            .then((data) => {
+                if (!cancelled) {
+                    setAliasData(data);
+                    setAliasesReady(true);
+                }
+            })
+            .catch((error) => {
+                console.error('Error loading product aliases:', error);
+                if (!cancelled) {
+                    // Sin alias legibles no se ofrecen fusiones, para no
+                    // sobrescribir las homologaciones ya guardadas.
+                    setAliasesReady(false);
+                }
+            });
+        return () => { cancelled = true; };
+    }, [familyId]);
 
-    // Group items by normalized name
+    // Agrupar por producto canónico: alias confirmados por el usuario
+    // + normalización de comparación (nunca reescribe nombres guardados)
     const productStats = useMemo(() => {
         const map = new Map<string, {
+            key: string;
             originalName: string;
             count: number;
             items: ShoppingListItem[];
+            variants: Map<string, number>;
         }>();
 
         items.forEach(item => {
-            const norm = normalize(item.name);
-            if (!map.has(norm)) {
-                map.set(norm, { originalName: item.name, count: 0, items: [] });
+            const key = canonicalKeyFor(item.name, aliasData);
+            if (!map.has(key)) {
+                map.set(key, { key, originalName: item.name, count: 0, items: [], variants: new Map() });
             }
-            const group = map.get(norm)!;
+            const group = map.get(key)!;
             group.count += 1;
             group.items.push(item);
+            group.variants.set(item.name, (group.variants.get(item.name) || 0) + 1);
         });
 
-        return Array.from(map.values()).sort((a, b) => b.count - a.count);
-    }, [items]);
+        return Array.from(map.values())
+            .map(group => {
+                const canonical = group.items
+                    .map(item => canonicalNameFor(item.name, aliasData))
+                    .find((name): name is string => name !== null);
+                const mostUsedVariant = [...group.variants.entries()]
+                    .sort((a, b) => b[1] - a[1])[0]?.[0];
+                return {
+                    key: group.key,
+                    originalName: canonical || mostUsedVariant || group.originalName,
+                    count: group.count,
+                    items: group.items,
+                };
+            })
+            .sort((a, b) => b.count - a.count);
+    }, [items, aliasData]);
 
     const mostBought = productStats.filter(p => p.count > 1).slice(0, 5);
     const boughtOnce = productStats.filter(p => p.count === 1).slice(0, 5);
@@ -112,9 +167,113 @@ export const PriceAnalysis: React.FC<PriceAnalysisProps> = ({ familyId, complete
     // Selected Product Logic
     const selectedGroup = useMemo(() => {
         if (!selectedProductName) return null;
-        const norm = normalize(selectedProductName);
-        return productStats.find(p => normalize(p.originalName) === norm) || null;
-    }, [selectedProductName, productStats]);
+        const key = canonicalKeyFor(selectedProductName, aliasData);
+        return productStats.find(p => p.key === key) || null;
+    }, [selectedProductName, productStats, aliasData]);
+
+    // Posibles duplicados: solo sugerencias, decide el usuario
+    const duplicateSuggestions = useMemo(() => {
+        if (!aliasesReady) return [];
+        const listDate = (item: ShoppingListItem) => {
+            const list = completedLists.find(l => l.id === item.listId);
+            return (list?.completedAt || item.createdAt).getTime();
+        };
+        const lastPrice = (groupItems: ShoppingListItem[]) => {
+            const priced = groupItems
+                .filter(i => (i.unitPrice || 0) > 0)
+                .sort((a, b) => listDate(a) - listDate(b));
+            return priced.length > 0 ? (priced[priced.length - 1].unitPrice || 0) : 0;
+        };
+
+        const suggestions: {
+            pairKey: string;
+            a: typeof productStats[number];
+            b: typeof productStats[number];
+            lastPriceA: number;
+            lastPriceB: number;
+            similarity: number;
+        }[] = [];
+
+        for (let i = 0; i < productStats.length; i++) {
+            for (let j = i + 1; j < productStats.length; j++) {
+                const a = productStats[i];
+                const b = productStats[j];
+                const pairKey = rejectedPairKey(a.key, b.key);
+                if (aliasData.rejected.includes(pairKey)) continue;
+                const similarity = duplicateSimilarity(a.originalName, b.originalName);
+                if (similarity === null) continue;
+                suggestions.push({
+                    pairKey,
+                    a,
+                    b,
+                    lastPriceA: lastPrice(a.items),
+                    lastPriceB: lastPrice(b.items),
+                    similarity,
+                });
+            }
+        }
+
+        return suggestions
+            .sort((x, y) => y.similarity - x.similarity || (y.a.count + y.b.count) - (x.a.count + x.b.count))
+            .slice(0, 10);
+    }, [productStats, aliasData, aliasesReady, completedLists]);
+
+    const activeAliases = useMemo(
+        () => Object.entries(aliasData.aliases)
+            .map(([aliasKey, entry]) => ({ aliasKey, ...entry }))
+            .sort((a, b) => a.canonical.localeCompare(b.canonical)),
+        [aliasData]
+    );
+
+    const persistAliasData = async (next: ProductAliasData, successMessage: string) => {
+        setSavingAlias(true);
+        try {
+            await saveProductAliases(familyId, next);
+            setAliasData(next);
+            setChoosingPair(null);
+            toast.success(successMessage);
+        } catch (error) {
+            console.error('Error saving product aliases:', error);
+            toast.error('No se pudo guardar. Inténtalo de nuevo.');
+        } finally {
+            setSavingAlias(false);
+        }
+    };
+
+    // "Es el mismo": el usuario elige qué nombre queda como principal
+    const handleMerge = (keepName: string, otherName: string) => {
+        const otherKey = normalizeProductName(otherName);
+        const aliases = { ...aliasData.aliases };
+        // Los alias que apuntaban al nombre absorbido pasan al principal
+        Object.entries(aliases).forEach(([aliasKey, entry]) => {
+            if (normalizeProductName(entry.canonical) === otherKey) {
+                aliases[aliasKey] = { ...entry, canonical: keepName };
+            }
+        });
+        aliases[otherKey] = { canonical: keepName, aliasName: otherName };
+        // El principal no puede ser alias de sí mismo ni de otro
+        delete aliases[normalizeProductName(keepName)];
+        persistAliasData(
+            { aliases, rejected: aliasData.rejected },
+            `«${otherName}» ahora se agrupa como «${keepName}»`
+        );
+    };
+
+    const handleRejectPair = (pairKey: string) => {
+        persistAliasData(
+            { aliases: aliasData.aliases, rejected: [...aliasData.rejected, pairKey] },
+            'Entendido, no lo volveremos a sugerir'
+        );
+    };
+
+    const handleSeparate = (aliasKey: string, aliasName: string) => {
+        const aliases = { ...aliasData.aliases };
+        delete aliases[aliasKey];
+        persistAliasData(
+            { aliases, rejected: aliasData.rejected },
+            `«${aliasName}» vuelve a ser un producto aparte`
+        );
+    };
 
     // Chart Data
     const chartData = useMemo(() => {
@@ -210,7 +369,7 @@ export const PriceAnalysis: React.FC<PriceAnalysisProps> = ({ familyId, complete
     }
 
     const searchResults = searchQuery && !selectedProductName
-        ? productStats.filter(p => normalize(p.originalName).includes(normalize(searchQuery)))
+        ? productStats.filter(p => normalizeSearchText(p.originalName).includes(normalizeSearchText(searchQuery)))
         : [];
 
     return (
@@ -335,6 +494,124 @@ export const PriceAnalysis: React.FC<PriceAnalysisProps> = ({ familyId, complete
                             </div>
                         )}
                     </div>
+                </div>
+            )}
+
+            {/* Posibles duplicados: sugerencias con verificación del usuario */}
+            {!selectedProductName && !searchQuery && aliasesReady && (duplicateSuggestions.length > 0 || activeAliases.length > 0) && (
+                <div className="card !p-5">
+                    <h3 className="font-bold mb-1 flex items-center gap-2">
+                        <GitMerge size={18} className="text-primary-500" />
+                        Posibles duplicados
+                    </h3>
+                    <p className="text-xs text-black/55 dark:text-white/55 mb-4">
+                        Productos con nombres parecidos. Nada se fusiona solo: tú decides si son el mismo.
+                    </p>
+
+                    {duplicateSuggestions.length === 0 && (
+                        <p className="text-sm text-black/60 dark:text-white/60 py-1">
+                            No hay duplicados por revisar. 🎉
+                        </p>
+                    )}
+
+                    <div className="space-y-3">
+                        {duplicateSuggestions.map((sug) => {
+                            const pricesDiffer = sug.lastPriceA > 0 && sug.lastPriceB > 0 &&
+                                Math.max(sug.lastPriceA, sug.lastPriceB) / Math.min(sug.lastPriceA, sug.lastPriceB) > 2.5;
+                            const isChoosing = choosingPair === sug.pairKey;
+                            return (
+                                <div key={sug.pairKey} className="rounded-2xl bg-white/50 dark:bg-white/5 border border-white/50 dark:border-white/10 px-4 py-3.5">
+                                    <div className="grid grid-cols-2 gap-3">
+                                        {[{ group: sug.a, price: sug.lastPriceA }, { group: sug.b, price: sug.lastPriceB }].map(({ group, price }) => (
+                                            <div key={group.key} className="min-w-0">
+                                                <p className="font-medium truncate">{group.originalName}</p>
+                                                <p className="text-xs text-black/55 dark:text-white/55">
+                                                    Comprado {group.count} {group.count === 1 ? 'vez' : 'veces'}
+                                                    {price > 0 && <> · último {formatCurrency(price)}</>}
+                                                </p>
+                                            </div>
+                                        ))}
+                                    </div>
+                                    {pricesDiffer && (
+                                        <p className="text-xs font-semibold text-danger-500 mt-2">
+                                            Ojo, precios muy distintos: revisa que de verdad sea el mismo producto.
+                                        </p>
+                                    )}
+                                    {!isChoosing ? (
+                                        <div className="flex flex-wrap gap-2 mt-3">
+                                            <button
+                                                onClick={() => setChoosingPair(sug.pairKey)}
+                                                disabled={savingAlias}
+                                                className="min-h-[44px] px-4 rounded-full bg-primary-500 text-white font-semibold text-sm hover:bg-primary-600 transition-colors active:scale-95 disabled:opacity-50 cursor-pointer"
+                                            >
+                                                Es el mismo
+                                            </button>
+                                            <button
+                                                onClick={() => handleRejectPair(sug.pairKey)}
+                                                disabled={savingAlias}
+                                                className="min-h-[44px] px-4 rounded-full bg-black/5 dark:bg-white/10 font-semibold text-sm hover:bg-black/10 dark:hover:bg-white/20 transition-colors active:scale-95 disabled:opacity-50 cursor-pointer"
+                                            >
+                                                No es el mismo
+                                            </button>
+                                        </div>
+                                    ) : (
+                                        <div className="mt-3">
+                                            <p className="text-sm font-medium mb-2">¿Qué nombre queda como principal?</p>
+                                            <div className="flex flex-wrap gap-2">
+                                                <button
+                                                    onClick={() => handleMerge(sug.a.originalName, sug.b.originalName)}
+                                                    disabled={savingAlias}
+                                                    className="min-h-[44px] px-4 rounded-full bg-primary-500 text-white font-semibold text-sm hover:bg-primary-600 transition-colors active:scale-95 disabled:opacity-50 cursor-pointer"
+                                                >
+                                                    Queda «{sug.a.originalName}»
+                                                </button>
+                                                <button
+                                                    onClick={() => handleMerge(sug.b.originalName, sug.a.originalName)}
+                                                    disabled={savingAlias}
+                                                    className="min-h-[44px] px-4 rounded-full bg-primary-500 text-white font-semibold text-sm hover:bg-primary-600 transition-colors active:scale-95 disabled:opacity-50 cursor-pointer"
+                                                >
+                                                    Queda «{sug.b.originalName}»
+                                                </button>
+                                                <button
+                                                    onClick={() => setChoosingPair(null)}
+                                                    disabled={savingAlias}
+                                                    className="min-h-[44px] px-4 rounded-full bg-black/5 dark:bg-white/10 font-semibold text-sm hover:bg-black/10 dark:hover:bg-white/20 transition-colors active:scale-95 disabled:opacity-50 cursor-pointer"
+                                                >
+                                                    Cancelar
+                                                </button>
+                                            </div>
+                                        </div>
+                                    )}
+                                </div>
+                            );
+                        })}
+                    </div>
+
+                    {activeAliases.length > 0 && (
+                        <div className="mt-5">
+                            <h4 className="font-semibold text-sm mb-2 flex items-center gap-2">
+                                <Unlink size={15} className="text-primary-500" />
+                                Productos homologados por ti
+                            </h4>
+                            <div className="space-y-1">
+                                {activeAliases.map((alias) => (
+                                    <div key={alias.aliasKey} className="flex items-center justify-between gap-3 px-3 py-2 rounded-2xl hover:bg-white/50 dark:hover:bg-white/5 transition-colors">
+                                        <p className="text-sm min-w-0 truncate">
+                                            <span className="font-medium">{alias.aliasName}</span>
+                                            <span className="text-black/55 dark:text-white/55"> → {alias.canonical}</span>
+                                        </p>
+                                        <button
+                                            onClick={() => handleSeparate(alias.aliasKey, alias.aliasName)}
+                                            disabled={savingAlias}
+                                            className="shrink-0 min-h-[44px] px-3.5 rounded-full bg-black/5 dark:bg-white/10 text-sm font-semibold hover:bg-black/10 dark:hover:bg-white/20 transition-colors active:scale-95 disabled:opacity-50 cursor-pointer"
+                                        >
+                                            Separar
+                                        </button>
+                                    </div>
+                                ))}
+                            </div>
+                        </div>
+                    )}
                 </div>
             )}
 
