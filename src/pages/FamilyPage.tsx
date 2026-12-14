@@ -2,11 +2,11 @@ import { useConfirm } from '../context/ConfirmContext';
 import { useState, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useFamily } from '../context/FamilyContext';
-import { Users, UserPlus, Copy, Check, ArrowRight, ShieldAlert, ShieldCheck, Trash2 } from 'lucide-react';
+import { Users, UserPlus, Copy, Check, ArrowRight, ShieldAlert, ShieldCheck, Trash2, KeyRound } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { deleteField, doc, getDoc, setDoc, updateDoc } from 'firebase/firestore';
 import { db } from '../services/firebase';
-import { getMemoryVaultKey, wrapMasterKeyWithRSA } from '../services/crypto.service';
+import { getMemoryVaultKey, wrapMasterKeyWithRSA, createEscrowPayload, hasPinEscrow, type EscrowPayload } from '../services/crypto.service';
 import { useAuth } from '../context/AuthContext';
 
 export default function FamilyPage() {
@@ -26,6 +26,12 @@ export default function FamilyPage() {
     // 'unknown': las reglas solo dejan leer el sobre propio, así que el de
     // otro miembro no se puede verificar (no es un pendiente).
     const [escrowStatus, setEscrowStatus] = useState<Record<string, 'ok' | 'none' | 'unknown'>>({});
+    // PIN propio: null = aún no se sabe, true/false según su escrow
+    const [ownHasPin, setOwnHasPin] = useState<boolean | null>(null);
+    const [showPinForm, setShowPinForm] = useState(false);
+    const [newPin, setNewPin] = useState('');
+    const [confirmPin, setConfirmPin] = useState('');
+    const [savingPin, setSavingPin] = useState(false);
 
     useEffect(() => {
         if (!family) return;
@@ -40,7 +46,7 @@ export default function FamilyPage() {
                         const data = snap.data();
                         const hasEnvelope = !!data.rsaEncryptedKey
                             || !!data.encryptedKey
-                            || !!data.salt
+                            || !!data.salt || !!data.pinSalt
                             || (data.rsaEnvelopes && Object.keys(data.rsaEnvelopes).length > 0);
                         status[m.userId] = hasEnvelope ? 'ok' : 'none';
                     }
@@ -52,6 +58,13 @@ export default function FamilyPage() {
         };
         checkEscrows();
     }, [family, members]);
+
+    useEffect(() => {
+        if (!family || !user) return;
+        getDoc(doc(db, 'families', family.id, 'escrow', user.uid))
+            .then(snap => setOwnHasPin(snap.exists() && hasPinEscrow(snap.data() as EscrowPayload)))
+            .catch(() => setOwnHasPin(null));
+    }, [family, user]);
 
     const handleApproveAccess = async (member: typeof members[number]) => {
         const memberId = member.userId;
@@ -88,6 +101,28 @@ export default function FamilyPage() {
             console.error("Error approving access", e);
             toast.error("Error al conceder acceso", { id: tid });
         }
+    };
+
+    const handleSavePin = async () => {
+        if (!family || !user) return;
+        if (newPin.length !== 6) { toast.error('El PIN debe tener 6 dígitos.'); return; }
+        if (newPin !== confirmPin) { toast.error('Los PIN no coinciden. Escríbelos de nuevo.'); setConfirmPin(''); return; }
+        const memoryKey = getMemoryVaultKey();
+        if (!memoryKey) { toast.error('La bóveda debe estar desbloqueada en este dispositivo para crear tu PIN.'); return; }
+        setSavingPin(true);
+        try {
+            const payload = await createEscrowPayload(memoryKey, newPin);
+            // Campos propios del PIN con merge: no se toca ningún sobre RSA
+            await setDoc(doc(db, 'families', family.id, 'escrow', user.uid),
+                { pinSalt: payload.salt, pinEncryptedKey: payload.encryptedKey }, { merge: true });
+            setOwnHasPin(true);
+            setShowPinForm(false);
+            toast.success('PIN guardado. Ya puedes entrar con él en previews y dispositivos nuevos.');
+        } catch (e) {
+            console.error('Error saving vault PIN', e);
+            toast.error('No se pudo guardar el PIN. Inténtalo de nuevo.');
+        }
+        setNewPin(''); setConfirmPin(''); setSavingPin(false);
     };
 
     const handleRemoveMember = async (memberId: string, memberName: string) => {
@@ -274,6 +309,45 @@ export default function FamilyPage() {
                         ))}
                     </div>
                 </div>
+
+                {family.isVaultEnabled && (
+                    <div className="card">
+                        <div className="flex items-center gap-3.5 mb-3">
+                            <div className="w-12 h-12 rounded-2xl gradient-primary flex items-center justify-center shrink-0 shadow-lg shadow-primary-500/25" aria-hidden="true">
+                                <KeyRound size={24} className="text-white" />
+                            </div>
+                            <h2 className="text-xl font-bold">PIN de la bóveda</h2>
+                        </div>
+                        <p className="text-sm text-black/70 dark:text-white/70 leading-relaxed mb-4">
+                            Tu PIN de 6 dígitos sirve para entrar en previews y dispositivos nuevos sin pedir aprobaciones, como antes. Cada miembro tiene el suyo.
+                            {ownHasPin ? ' Ya tienes uno creado; puedes cambiarlo cuando quieras.' : ' Todavía no tienes uno.'}
+                        </p>
+                        {!showPinForm ? (
+                            <button type="button" onClick={() => setShowPinForm(true)} className="btn-primary !min-h-12 px-6 cursor-pointer">
+                                {ownHasPin ? 'Cambiar PIN' : 'Crear PIN'}
+                            </button>
+                        ) : (
+                            <div className="space-y-3 max-w-xs">
+                                <input type="password" inputMode="numeric" maxLength={6} value={newPin}
+                                    onChange={(e) => setNewPin(e.target.value.replace(/\D/g, ''))}
+                                    placeholder="PIN nuevo (6 dígitos)" aria-label="PIN nuevo"
+                                    className="input-field !rounded-2xl text-center tracking-[0.4em] font-mono" autoComplete="new-password" />
+                                <input type="password" inputMode="numeric" maxLength={6} value={confirmPin}
+                                    onChange={(e) => setConfirmPin(e.target.value.replace(/\D/g, ''))}
+                                    placeholder="Repite el PIN" aria-label="Repite el PIN"
+                                    className="input-field !rounded-2xl text-center tracking-[0.4em] font-mono" autoComplete="new-password" />
+                                <div className="flex gap-3">
+                                    <button type="button" onClick={() => { setShowPinForm(false); setNewPin(''); setConfirmPin(''); }}
+                                        className="btn-secondary flex-1 !min-h-12 cursor-pointer">Cancelar</button>
+                                    <button type="button" onClick={handleSavePin} disabled={savingPin || newPin.length !== 6 || confirmPin.length !== 6}
+                                        className="btn-primary flex-1 !min-h-12 cursor-pointer disabled:opacity-50">
+                                        {savingPin ? 'Guardando…' : 'Guardar PIN'}
+                                    </button>
+                                </div>
+                            </div>
+                        )}
+                    </div>
+                )}
             </div>
         );
     }

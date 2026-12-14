@@ -3,7 +3,7 @@ import { ShieldCheck, Lock, ArrowRight, Loader } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { useAuth } from '../../context/AuthContext';
 import { useFamily } from '../../context/FamilyContext';
-import { getMemoryVaultKey, setMemoryVaultKey, unlockEscrowPayload, unwrapMasterKeyWithRSA, generateRSAKeyPair, loadVaultKeyFromStorage, saveVaultKeyToStorage, clearVaultKeyFromStorage, type EscrowPayload } from '../../services/crypto.service';
+import { getMemoryVaultKey, setMemoryVaultKey, unlockEscrowPayload, hasPinEscrow, unwrapMasterKeyWithRSA, generateRSAKeyPair, loadVaultKeyFromStorage, saveVaultKeyToStorage, clearVaultKeyFromStorage, type EscrowPayload } from '../../services/crypto.service';
 import { collection, doc, getDoc, getDocs, query, updateDoc, where } from 'firebase/firestore';
 import { db } from '../../services/firebase';
 
@@ -91,7 +91,7 @@ export default function VaultUnlockGuard({ children }: { children: React.ReactNo
 
     const hasPrivateKey = !!user && !!localStorage.getItem(`rsa_private_${user.uid}`);
     const canUseRsa = !!escrowPayload && rsaEnvelopesFor(escrowPayload).length > 0 && hasPrivateKey && !rsaFailed;
-    const canUsePin = !!escrowPayload?.salt;
+    const canUsePin = !!escrowPayload && hasPinEscrow(escrowPayload);
 
     const handleUnlock = async (payloadOverride?: EscrowPayload) => {
         const payload = payloadOverride || escrowPayload;
@@ -115,16 +115,22 @@ export default function VaultUnlockGuard({ children }: { children: React.ReactNo
                 }
             }
 
-            if (!unlockedMasterKey && payload.salt && pin.length >= 6) {
-                // Escrow PIN clásico
-                unlockedMasterKey = await unlockEscrowPayload(payload, pin);
+            if (!unlockedMasterKey && hasPinEscrow(payload) && pin.length >= 6) {
+                try {
+                    unlockedMasterKey = await unlockEscrowPayload(payload, pin);
+                } catch {
+                    toast.error('Ese PIN no es correcto. Revísalo e inténtalo de nuevo.');
+                    setPin('');
+                    setLoading(false);
+                    return;
+                }
             }
 
             if (!unlockedMasterKey) {
                 // Ningún sobre abre aquí: este dispositivo necesita aprobación
                 // propia, sin tocar el acceso de los demás dispositivos.
                 setRsaFailed(true);
-                toast.error(payload.salt
+                toast.error(hasPinEscrow(payload)
                     ? 'No se pudo desbloquear. Revisa tu PIN o solicita acceso en este dispositivo.'
                     : 'Este dispositivo no tiene tu llave. Solicita acceso para que te aprueben aquí.');
                 setLoading(false);
@@ -224,7 +230,7 @@ export default function VaultUnlockGuard({ children }: { children: React.ReactNo
                     <h1 className="text-2xl font-bold mb-2">Bóveda Bloqueada</h1>
                     <p className="text-sm text-black/70 dark:text-white/70 mb-8 leading-relaxed">
                         Esta familia tiene cifrado de extremo a extremo activado.
-                        Ingresa tu PIN de seguridad para descifrar la llave maestra en tu navegador.
+                        Ingresa tu PIN de 6 dígitos para entrar, igual en producción, en un preview o en un dispositivo nuevo.
                     </p>
 
                     {!escrowPayload ? (
@@ -232,7 +238,7 @@ export default function VaultUnlockGuard({ children }: { children: React.ReactNo
                             <Loader size={24} className="animate-spin mb-2" />
                             <span className="text-sm">Obteniendo credenciales seguras...</span>
                         </div>
-                    ) : canUseRsa ? (
+                    ) : canUseRsa && !canUsePin ? (
                         <div className="space-y-4 mt-6">
                             <div className="p-4 rounded-xl bg-accent-50 dark:bg-accent-900/10 border border-accent-100 dark:border-accent-900/30">
                                 <p className="text-sm text-accent-700 dark:text-accent-400 font-medium font-semibold mb-1">
@@ -294,8 +300,17 @@ export default function VaultUnlockGuard({ children }: { children: React.ReactNo
                                     >
                                         {loading ? 'Descifrando...' : <>Desbloquear con PIN <ArrowRight size={18} /></>}
                                     </button>
+                                    {canUseRsa && (
+                                        <button
+                                            onClick={() => handleUnlock()}
+                                            disabled={loading}
+                                            className="text-sm font-medium text-primary-600 dark:text-primary-300 underline underline-offset-4 cursor-pointer disabled:opacity-50"
+                                        >
+                                            O desbloquear con la llave de este dispositivo
+                                        </button>
+                                    )}
                                     <p className="text-xs text-black/60 dark:text-white/60 pt-2">
-                                        ¿No recuerdas tu PIN o es un dispositivo nuevo?
+                                        ¿No recuerdas tu PIN? Como alternativa puedes solicitar acceso en este dispositivo.
                                     </p>
                                 </>
                             )}
@@ -306,7 +321,7 @@ export default function VaultUnlockGuard({ children }: { children: React.ReactNo
                                         <div className="p-4 rounded-xl bg-warning-500/10 border border-warning-500/30">
                                             <p className="text-sm font-semibold mb-1">Este dispositivo no tiene tu llave</p>
                                             <p className="text-xs text-black/70 dark:text-white/70">
-                                                Cada dispositivo y cada dominio (por ejemplo, un preview) tiene su propia llave. Solicita acceso aquí y un miembro con la bóveda desbloqueada te aprueba desde Familia. Tu acceso en los demás dispositivos no se toca.
+                                                Este dispositivo o dominio (por ejemplo, un preview) no tiene tu llave y aún no tienes PIN. Solicita acceso aquí y te aprueban desde Familia, o crea un PIN en Familia desde un dispositivo donde ya entres y úsalo aquí sin aprobaciones.
                                             </p>
                                         </div>
                                     )}
