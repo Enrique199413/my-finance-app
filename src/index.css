@@ -1,6 +1,29 @@
 @import "tailwindcss";
 @custom-variant dark (&:where(.dark, .dark *));
 
+/* ===== GLASS TOKENS (semantic layer) =====
+   Components use these roles; dark mode only remaps this layer. */
+:root {
+  --glass-bg: rgba(255, 255, 255, 0.55);
+  --glass-bg-strong: rgba(255, 255, 255, 0.72);
+  --glass-bg-soft: rgba(255, 255, 255, 0.38);
+  --glass-border: rgba(255, 255, 255, 0.65);
+  --glass-shadow: 0 8px 32px rgba(49, 46, 129, 0.12);
+  --glass-blur: 18px;
+  --text: rgba(15, 13, 46, 0.92);
+  --text-muted: rgba(15, 13, 46, 0.62);
+}
+.dark {
+  --glass-bg: rgba(30, 27, 75, 0.45);
+  --glass-bg-strong: rgba(30, 27, 75, 0.65);
+  --glass-bg-soft: rgba(255, 255, 255, 0.06);
+  --glass-border: rgba(255, 255, 255, 0.14);
+  --glass-shadow: 0 8px 32px rgba(0, 0, 0, 0.35);
+  --text: #f8fafc;
+  --text-muted: rgba(248, 250, 252, 0.66);
+}
+
+
 
 /* ===== CUSTOM THEME ===== */
 @theme {
@@ -129,10 +152,10 @@ body {
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   background-color: var(--color-bg-light);
-  background-image: 
-    radial-gradient(at 40% 20%, hsla(228,100%,74%,1) 0px, transparent 50%),
-    radial-gradient(at 80% 0%, hsla(189,100%,56%,1) 0px, transparent 50%),
-    radial-gradient(at 0% 50%, hsla(355,100%,93%,1) 0px, transparent 50%);
+  background-image:
+    radial-gradient(60rem 40rem at 15% -10%, rgba(99, 102, 241, 0.45), transparent 60%),
+    radial-gradient(50rem 36rem at 95% 10%, rgba(16, 185, 129, 0.35), transparent 60%),
+    radial-gradient(44rem 34rem at 50% 110%, rgba(56, 189, 248, 0.35), transparent 60%);
   background-attachment: fixed;
   color: var(--color-text-light);
   transition: color 0.3s, background-color 0.3s;
@@ -140,10 +163,10 @@ body {
 
 .dark body {
   background-color: var(--color-bg-dark);
-  background-image: 
-    radial-gradient(at 40% 20%, hsla(228,100%,74%,0.15) 0px, transparent 50%),
-    radial-gradient(at 80% 0%, hsla(189,100%,56%,0.15) 0px, transparent 50%),
-    radial-gradient(at 0% 50%, hsla(355,100%,93%,0.1) 0px, transparent 50%);
+  background-image:
+    radial-gradient(60rem 40rem at 15% -10%, rgba(99, 102, 241, 0.35), transparent 60%),
+    radial-gradient(50rem 36rem at 95% 10%, rgba(16, 185, 129, 0.22), transparent 60%),
+    radial-gradient(44rem 34rem at 50% 110%, rgba(56, 189, 248, 0.20), transparent 60%);
   background-attachment: fixed;
   color: var(--color-text-dark);
 }
@@ -170,14 +193,19 @@ body {
 /* These avoid @apply with other custom classes (Tailwind v4 limitation) */
 
 .glass {
-  backdrop-filter: blur(12px);
-  background-color: rgba(255, 255, 255, 0.7);
-  border: 1px solid rgba(255, 255, 255, 0.2);
+  backdrop-filter: blur(var(--glass-blur)) saturate(160%);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(160%);
+  background-color: var(--glass-bg);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--glass-shadow);
 }
 
-.dark .glass {
-  background-color: rgba(30, 27, 75, 0.7);
-  border-color: rgba(255, 255, 255, 0.1);
+.glass-strong {
+  backdrop-filter: blur(var(--glass-blur)) saturate(160%);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(160%);
+  background-color: var(--glass-bg-strong);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--glass-shadow);
 }
 
 .gradient-primary {
@@ -204,22 +232,14 @@ body {
 }
 
 .card {
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
-  background-color: rgba(255, 255, 255, 0.6);
-  border-radius: 1rem;
-  box-shadow: 0 4px 30px rgba(0, 0, 0, 0.05);
-  border: 1px solid rgba(255, 255, 255, 0.4);
+  backdrop-filter: blur(var(--glass-blur)) saturate(160%);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(160%);
+  background-color: var(--glass-bg);
+  border-radius: 1.5rem;
+  box-shadow: var(--glass-shadow);
+  border: 1px solid var(--glass-border);
   padding: 1.5rem;
   transition: all 0.3s ease;
-}
-
-.dark .card {
-  background-color: rgba(15, 13, 46, 0.5);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  box-shadow: 0 4px 30px rgba(0, 0, 0, 0.2);
 }
 
 .card-hover:hover {
@@ -236,10 +256,11 @@ body {
   color: white;
   font-weight: 500;
   padding: 0.625rem 1.5rem;
-  border-radius: 0.75rem;
+  border-radius: 1rem;
   transition: all 0.2s;
   cursor: pointer;
-  border: none;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  box-shadow: 0 8px 24px rgba(99, 102, 241, 0.35);
 }
 
 .btn-primary:hover {
@@ -299,8 +320,8 @@ body {
   width: 100%;
   padding: 0.625rem 1rem;
   border-radius: 0.75rem;
-  border: 1px solid #e5e7eb;
-  background-color: white;
+  border: 1px solid var(--glass-border);
+  background-color: var(--glass-bg-soft);
   transition: all 0.2s;
   outline: none;
 }
@@ -315,8 +336,6 @@ body {
 }
 
 .dark .input-field {
-  background-color: var(--color-surface-dark);
-  border-color: var(--color-primary-800);
   color: var(--color-text-dark);
 }
 
@@ -327,4 +346,15 @@ body {
 .dark .input-field:focus {
   box-shadow: 0 0 0 3px rgba(129, 140, 248, 0.15);
   border-color: var(--color-primary-500);
+}
+/* ===== ACCESSIBILITY ===== */
+:focus-visible {
+  outline: 2px solid var(--color-primary-500);
+  outline-offset: 2px;
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
 }
