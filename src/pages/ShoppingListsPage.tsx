@@ -746,7 +746,7 @@ export default function ShoppingListsPage() {
                             transition={{ type: 'spring', bounce: 0.15, duration: 0.45 }}
                             className="fixed inset-x-0 bottom-0 z-50 sm:inset-0 sm:flex sm:items-center sm:justify-center sm:p-4 pointer-events-none"
                         >
-                            <div className="glass-strong rounded-t-[2rem] sm:rounded-[2rem] w-full sm:max-w-md mx-auto p-6 pb-8 pointer-events-auto max-h-[92dvh] overflow-y-auto">
+                            <div className="glass-strong rounded-t-[2rem] sm:rounded-[2rem] w-full sm:max-w-md mx-auto p-6 pb-[calc(2rem+env(safe-area-inset-bottom))] pointer-events-auto max-h-[92dvh] overflow-y-auto">
                                 <div className="w-10 h-1.5 rounded-full bg-black/20 dark:bg-white/25 mx-auto mb-4 sm:hidden" />
                                 <div className="flex items-start justify-between gap-3 mb-5">
                                     <input
@@ -997,7 +997,7 @@ export default function ShoppingListsPage() {
             {/* Aviso: productos comprados sin precio */}
             {showZeroPriceSheet && activeList && (
                 <div className="fixed inset-0 z-40 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/40 backdrop-blur-md animate-fade-in">
-                    <div className="glass-strong rounded-t-[2rem] sm:rounded-[2rem] w-full sm:max-w-md max-h-[92dvh] overflow-y-auto p-6 pb-8">
+                    <div className="glass-strong rounded-t-[2rem] sm:rounded-[2rem] w-full sm:max-w-md max-h-[92dvh] overflow-y-auto p-6 pb-[calc(2rem+env(safe-area-inset-bottom))]">
                         <div className="flex items-start justify-between gap-3">
                             <h3 className="text-xl font-bold">Faltan precios</h3>
                             <button
