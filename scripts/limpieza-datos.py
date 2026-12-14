@@ -56,6 +56,15 @@ if sys.argv[1] == "dump":
         with open(f"respaldo/{c}.json", "w") as f:
             json.dump(docs, f)
         print(f"{c}: {len(docs)} documentos respaldados")
+    todos = {}
+    for fam in list_docs("families"):
+        fam_path = fam["name"].split("/documents/")[1]
+        docs = list_docs(f"{fam_path}/todoLists")
+        if docs:
+            todos[fam_path] = docs
+    with open("respaldo/todoLists.json", "w") as f:
+        json.dump(todos, f)
+    print(f"todoLists: {sum(len(v) for v in todos.values())} documentos respaldados")
 elif sys.argv[1] == "delete":
     def delete_collection(path):
         total = 0
@@ -74,6 +83,11 @@ elif sys.argv[1] == "delete":
             total += len(docs)
     for c in COLLECTIONS[:7]:
         print(f"{c}: {delete_collection(c)} documentos borrados")
+    for fam in list_docs("families"):
+        fam_path = fam["name"].split("/documents/")[1]
+        n = delete_collection(f"{fam_path}/todoLists")
+        if n:
+            print(f"{fam_path}/todoLists: {n} documentos borrados")
 elif sys.argv[1] == "counts":
     for c in COLLECTIONS:
         print(f"{c}: {count(c)}")
