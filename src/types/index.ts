@@ -49,6 +49,7 @@ export interface FamilyMember {
     photoURL?: string;
     role: 'owner' | 'member';
     publicKey?: string;
+    vaultAccessRequestedAt?: number;
     joinedAt: Date;
 }
 

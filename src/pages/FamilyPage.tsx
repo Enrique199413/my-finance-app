@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { useFamily } from '../context/FamilyContext';
 import { Users, UserPlus, Copy, Check, ArrowRight, ShieldAlert, ShieldCheck, Trash2 } from 'lucide-react';
 import toast from 'react-hot-toast';
-import { doc, getDoc, setDoc } from 'firebase/firestore';
+import { deleteField, doc, getDoc, setDoc, updateDoc } from 'firebase/firestore';
 import { db } from '../services/firebase';
 import { getMemoryVaultKey, wrapMasterKeyWithRSA } from '../services/crypto.service';
 import { useAuth } from '../context/AuthContext';
@@ -40,7 +40,7 @@ export default function FamilyPage() {
         checkEscrows();
     }, [family, members]);
 
-    const handleApproveAccess = async (memberId: string, publicKey: string) => {
+    const handleApproveAccess = async (memberId: string, publicKey: string, memberDocId?: string) => {
         const memoryKey = getMemoryVaultKey();
         if (!memoryKey) {
             toast.error("Debes tener la Bóveda desbloqueada en este dispositivo para aprobar miembros.");
@@ -52,10 +52,16 @@ export default function FamilyPage() {
             // Encrypt Master AES key with Member's RSA Public Key
             const envelopeKey = await wrapMasterKeyWithRSA(memoryKey, publicKey);
 
-            // Save to Escrow collection
+            // Sobre RSA en campo separado y con merge: no pisa un escrow PIN previo
             await setDoc(doc(db, 'families', family!.id, 'escrow', memberId), {
-                encryptedKey: envelopeKey,
-            });
+                rsaEncryptedKey: envelopeKey,
+            }, { merge: true });
+
+            if (memberDocId) {
+                await updateDoc(doc(db, 'familyMembers', memberDocId), {
+                    vaultAccessRequestedAt: deleteField(),
+                });
+            }
 
             toast.success("Acceso concedido 🔒", { id: tid });
             setEscrowStatus(prev => ({ ...prev, [memberId]: true }));
@@ -196,10 +202,10 @@ export default function FamilyPage() {
                                         {t(`family.${member.role}`)}
                                     </p>
                                 </div>
-                                {isOwner && family.isVaultEnabled && member.publicKey && !escrowStatus[member.userId] && (
+                                {family.isVaultEnabled && member.publicKey && member.userId !== user?.uid && (!escrowStatus[member.userId] || member.vaultAccessRequestedAt) && (
                                     <button
                                         type="button"
-                                        onClick={() => handleApproveAccess(member.userId, member.publicKey!)}
+                                        onClick={() => handleApproveAccess(member.userId, member.publicKey!, member.id)}
                                         className="btn-primary text-sm font-semibold !px-4 flex items-center gap-1.5 shrink-0 cursor-pointer"
                                         title="Conceder acceso a Bóveda"
                                     >
@@ -211,7 +217,12 @@ export default function FamilyPage() {
                                         <ShieldAlert size={14} aria-hidden="true" /> Pendiente de Ingreso
                                     </div>
                                 )}
-                                {family.isVaultEnabled && escrowStatus[member.userId] && (
+                                {family.isVaultEnabled && member.vaultAccessRequestedAt && (
+                                    <div className="text-xs font-medium text-amber-800 dark:text-warning-400 bg-warning-500/15 flex items-center gap-1.5 shrink-0 px-3 py-1.5 rounded-full">
+                                        <ShieldAlert size={14} aria-hidden="true" /> Solicita acceso
+                                    </div>
+                                )}
+                                {family.isVaultEnabled && escrowStatus[member.userId] && !member.vaultAccessRequestedAt && (
                                     <div className="text-xs font-medium text-accent-700 dark:text-accent-300 bg-accent-500/15 flex items-center gap-1.5 shrink-0 px-3 py-1.5 rounded-full">
                                         <ShieldCheck size={14} aria-hidden="true" /> Bóveda OK
                                     </div>

@@ -215,8 +215,9 @@ export async function unwrapMasterKeyWithRSA(encryptedMasterKeyB64: string, priv
 // ==========================================
 
 export interface EscrowPayload {
-    salt: string; // Base64 derived salt for PBKDF2
-    encryptedKey: string; // Base64(IV):Base64(Ciphertext) - The Master Key encrypted with the PIN Key
+    salt?: string; // Base64 derived salt for PBKDF2 (solo escrow PIN)
+    encryptedKey: string; // PIN: Base64(IV):Base64(Ciphertext). RSA heredado: sobre RSA en Base64
+    rsaEncryptedKey?: string; // Sobre RSA (llave maestra cifrada con la pública del miembro); campo separado para no pisar el escrow PIN
 }
 
 /**
@@ -251,6 +252,7 @@ export async function createEscrowPayload(masterKey: CryptoKey, pin: string): Pr
  */
 export async function unlockEscrowPayload(payload: EscrowPayload, pin: string): Promise<CryptoKey> {
     // 1. Derive KEK from PIN using the provided salt
+    if (!payload.salt) throw new Error('Escrow sin salt: no es un escrow PIN');
     const kek = await deriveKeyFromPIN(pin, base64ToBuffer(payload.salt));
 
     // 2. Extract IV and ciphertext
