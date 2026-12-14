@@ -118,18 +118,18 @@ export default function FamilyPage() {
     // Family exists — show family view
     if (family) {
         return (
-            <div className="space-y-6 animate-fade-in">
-                <h1 className="text-2xl font-bold">{t('family.title')}</h1>
+            <div className="space-y-5 sm:space-y-6 animate-fade-in max-w-2xl mx-auto w-full">
+                <h1 className="text-2xl sm:text-3xl font-bold tracking-tight">{t('family.title')}</h1>
 
                 {/* Family card */}
                 <div className="card">
                     <div className="flex items-center justify-between mb-6">
-                        <div className="flex items-center gap-3">
-                            <div className="w-12 h-12 rounded-xl gradient-primary flex items-center justify-center">
+                        <div className="flex items-center gap-3.5 min-w-0">
+                            <div className="w-12 h-12 rounded-2xl gradient-primary flex items-center justify-center shrink-0 shadow-lg shadow-primary-500/25" aria-hidden="true">
                                 <Users size={24} className="text-white" />
                             </div>
-                            <div>
-                                <h2 className="text-xl font-bold">{family.name}</h2>
+                            <div className="min-w-0">
+                                <h2 className="text-xl font-bold truncate">{family.name}</h2>
                                 <p className="text-sm text-black/70 dark:text-white/70">
                                     {members.length} {t('family.members').toLowerCase()}
                                 </p>
@@ -138,82 +138,93 @@ export default function FamilyPage() {
                     </div>
 
                     {/* Invite code */}
-                    <div className="p-4 rounded-xl bg-primary-50 dark:bg-primary-900/20 mb-6">
-                        <p className="text-xs text-black/70 dark:text-white/70 mb-2">
+                    <div className="glass-soft p-4 sm:p-5 rounded-3xl mb-7">
+                        <p className="text-xs font-semibold uppercase tracking-wider text-black/70 dark:text-white/70 mb-2.5">
                             {t('family.shareCode')}
                         </p>
                         <div className="flex items-center gap-3">
-                            <code className="flex-1 text-xl font-mono font-bold tracking-[0.3em] text-primary-600 dark:text-primary-400">
+                            <code className="flex-1 min-w-0 break-all text-lg sm:text-2xl font-mono font-bold tracking-[0.22em] sm:tracking-[0.3em] text-primary-700 dark:text-primary-300">
                                 {family.inviteCode}
                             </code>
                             <button
+                                type="button"
                                 onClick={copyCode}
-                                className="p-2 rounded-lg hover:bg-primary-100 dark:hover:bg-primary-800/30 transition-colors"
+                                aria-label="Copiar código de invitación"
+                                title="Copiar código de invitación"
+                                className="w-11 h-11 shrink-0 grid place-items-center rounded-full bg-white/50 dark:bg-white/10 hover:bg-white/80 dark:hover:bg-white/20 transition-colors cursor-pointer active:scale-95"
                             >
                                 {copied ? (
-                                    <Check size={20} className="text-accent-500" />
+                                    <Check size={20} className="text-accent-700 dark:text-accent-300" aria-hidden="true" />
                                 ) : (
-                                    <Copy size={20} className="text-primary-500" />
+                                    <Copy size={20} className="text-primary-600 dark:text-primary-300" aria-hidden="true" />
                                 )}
                             </button>
                         </div>
                     </div>
 
                     {/* Members list */}
-                    <div className="space-y-3">
-                        <h3 className="text-sm font-semibold text-black/70 dark:text-white/70 uppercase tracking-wider">
+                    <div className="space-y-2.5">
+                        <h3 className="text-xs font-semibold text-black/70 dark:text-white/70 uppercase tracking-wider pb-1">
                             {t('family.members')}
                         </h3>
+                        {members.length === 0 && (
+                            <p className="glass-soft rounded-3xl px-4 py-5 text-center text-sm text-black/70 dark:text-white/70">
+                                Todavía no hay miembros. Comparte el código de invitación para sumar a tu familia.
+                            </p>
+                        )}
                         {members.map((member) => (
                             <div
                                 key={member.id}
-                                className="flex items-center gap-3 p-3 rounded-xl bg-gray-50 dark:bg-primary-900/10 hover:bg-gray-100 dark:hover:bg-primary-900/20 transition-colors"
+                                className="glass-soft flex flex-wrap items-center gap-x-3 gap-y-2 px-3.5 py-3 rounded-3xl"
                             >
                                 {member.photoURL ? (
                                     <img
                                         src={member.photoURL}
                                         alt=""
-                                        className="w-10 h-10 rounded-full ring-2 ring-primary-200 dark:ring-primary-700"
+                                        className="w-11 h-11 rounded-full shrink-0 ring-2 ring-white/60 dark:ring-white/20 object-cover"
                                     />
                                 ) : (
-                                    <div className="w-10 h-10 rounded-full gradient-primary flex items-center justify-center">
+                                    <div className="w-11 h-11 rounded-full gradient-primary flex items-center justify-center shrink-0" aria-hidden="true">
                                         <span className="text-white font-bold text-sm">
                                             {member.displayName?.charAt(0) || '?'}
                                         </span>
                                     </div>
                                 )}
-                                <div className="flex-1">
-                                    <p className="font-medium">{member.displayName}</p>
+                                <div className="flex-1 min-w-[9rem]">
+                                    <p className="font-medium truncate">{member.displayName}</p>
                                     <p className="text-xs text-black/70 dark:text-white/70">
                                         {t(`family.${member.role}`)}
                                     </p>
                                 </div>
                                 {isOwner && family.isVaultEnabled && member.publicKey && !escrowStatus[member.userId] && (
                                     <button
+                                        type="button"
                                         onClick={() => handleApproveAccess(member.userId, member.publicKey!)}
-                                        className="btn-primary text-xs !px-3 !py-1.5 flex items-center gap-1 shrink-0"
+                                        className="btn-primary text-sm font-semibold !px-4 flex items-center gap-1.5 shrink-0 cursor-pointer"
                                         title="Conceder acceso a Bóveda"
                                     >
-                                        <ShieldCheck size={14} /> Aprobar Bóveda
+                                        <ShieldCheck size={16} aria-hidden="true" /> Aprobar Bóveda
                                     </button>
                                 )}
                                 {family.isVaultEnabled && (!member.publicKey) && (
-                                    <div className="text-xs text-warning-500 flex items-center gap-1 shrink-0 px-2" title="El usuario debe iniciar sesión para generar sus llaves de seguridad">
-                                        <ShieldAlert size={14} /> Pendiente de Ingreso
+                                    <div className="text-xs font-medium text-amber-800 dark:text-warning-400 bg-warning-500/15 flex items-center gap-1.5 shrink-0 px-3 py-1.5 rounded-full" title="El usuario debe iniciar sesión para generar sus llaves de seguridad">
+                                        <ShieldAlert size={14} aria-hidden="true" /> Pendiente de Ingreso
                                     </div>
                                 )}
                                 {family.isVaultEnabled && escrowStatus[member.userId] && (
-                                    <div className="text-xs text-accent-500 flex items-center gap-1 shrink-0 px-2">
-                                        <ShieldCheck size={14} /> Bóveda OK
+                                    <div className="text-xs font-medium text-accent-700 dark:text-accent-300 bg-accent-500/15 flex items-center gap-1.5 shrink-0 px-3 py-1.5 rounded-full">
+                                        <ShieldCheck size={14} aria-hidden="true" /> Bóveda OK
                                     </div>
                                 )}
                                 {isOwner && member.userId !== user?.uid && (
                                     <button
+                                        type="button"
                                         onClick={() => handleRemoveMember(member.userId, member.displayName || 'este miembro')}
-                                        className="p-1.5 rounded-lg hover:bg-danger-50 dark:hover:bg-danger-900/30 text-black/40 hover:text-danger-500 transition-colors ml-2"
+                                        className="w-11 h-11 shrink-0 grid place-items-center rounded-full text-black/55 dark:text-white/55 hover:bg-danger-500/10 hover:text-danger-600 dark:hover:text-danger-400 transition-colors cursor-pointer active:scale-95"
                                         title="Eliminar miembro"
+                                        aria-label={`Eliminar a ${member.displayName || 'este miembro'} de la familia`}
                                     >
-                                        <Trash2 size={16} />
+                                        <Trash2 size={18} aria-hidden="true" />
                                     </button>
                                 )}
                             </div>
@@ -226,31 +237,33 @@ export default function FamilyPage() {
 
     // No family — onboarding
     return (
-        <div className="min-h-[80vh] flex items-center justify-center">
+        <div className="min-h-[70dvh] flex items-center justify-center py-6">
             <div className="w-full max-w-md animate-slide-up">
                 {mode === 'choose' && (
-                    <div className="text-center space-y-6">
-                        <div className="w-20 h-20 rounded-2xl gradient-primary flex items-center justify-center mx-auto shadow-lg shadow-primary-500/30">
+                    <div className="card text-center space-y-6">
+                        <div className="w-20 h-20 rounded-3xl gradient-primary flex items-center justify-center mx-auto shadow-lg shadow-primary-500/30" aria-hidden="true">
                             <Users size={36} className="text-white" />
                         </div>
                         <div>
-                            <h1 className="text-2xl font-bold mb-2">{t('family.noFamily')}</h1>
-                            <p className="text-black/70 dark:text-white/70">
+                            <h1 className="text-2xl font-bold tracking-tight mb-2">{t('family.noFamily')}</h1>
+                            <p className="text-black/70 dark:text-white/70 leading-relaxed">
                                 {t('family.noFamilyDesc')}
                             </p>
                         </div>
                         <div className="space-y-3">
                             <button
+                                type="button"
                                 onClick={() => setMode('create')}
-                                className="btn-primary w-full flex items-center justify-center gap-2"
+                                className="btn-primary w-full !min-h-12 flex items-center justify-center gap-2 cursor-pointer"
                             >
                                 <Users size={18} />
                                 {t('family.createFamily')}
                                 <ArrowRight size={16} />
                             </button>
                             <button
+                                type="button"
                                 onClick={() => setMode('join')}
-                                className="btn-secondary w-full flex items-center justify-center gap-2"
+                                className="btn-secondary w-full !min-h-12 flex items-center justify-center gap-2 cursor-pointer"
                             >
                                 <UserPlus size={18} />
                                 {t('family.joinFamily')}
@@ -261,31 +274,35 @@ export default function FamilyPage() {
 
                 {mode === 'create' && (
                     <div className="card space-y-5">
-                        <h2 className="text-xl font-bold">{t('family.createFamily')}</h2>
+                        <h2 className="text-xl font-bold tracking-tight">{t('family.createFamily')}</h2>
                         <div>
-                            <label className="block text-sm font-medium mb-1.5">
+                            <label htmlFor="family-name" className="block text-sm font-medium mb-1.5">
                                 {t('family.familyName')}
                             </label>
                             <input
+                                id="family-name"
                                 type="text"
                                 value={familyName}
                                 onChange={(e) => setFamilyName(e.target.value)}
                                 placeholder={t('family.familyNamePlaceholder')}
-                                className="input-field"
+                                className="input-field !rounded-2xl"
+                                autoComplete="off"
                                 autoFocus
                             />
                         </div>
                         <div className="flex gap-3">
                             <button
+                                type="button"
                                 onClick={() => setMode('choose')}
-                                className="btn-secondary flex-1"
+                                className="btn-secondary flex-1 !min-h-12 cursor-pointer"
                             >
                                 {t('common.back')}
                             </button>
                             <button
+                                type="button"
                                 onClick={handleCreate}
                                 disabled={loading || !familyName.trim()}
-                                className="btn-primary flex-1 disabled:opacity-50"
+                                className="btn-primary flex-1 !min-h-12 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                             >
                                 {loading ? t('family.creating') : t('common.create')}
                             </button>
@@ -295,32 +312,35 @@ export default function FamilyPage() {
 
                 {mode === 'join' && (
                     <div className="card space-y-5">
-                        <h2 className="text-xl font-bold">{t('family.joinFamily')}</h2>
+                        <h2 className="text-xl font-bold tracking-tight">{t('family.joinFamily')}</h2>
                         <div>
-                            <label className="block text-sm font-medium mb-1.5">
+                            <label htmlFor="family-invite-code" className="block text-sm font-medium mb-1.5">
                                 {t('family.inviteCode')}
                             </label>
                             <input
+                                id="family-invite-code"
                                 type="text"
                                 value={inviteCode}
                                 onChange={(e) => setInviteCode(e.target.value.toUpperCase())}
                                 placeholder={t('family.inviteCodePlaceholder')}
-                                className="input-field text-center font-mono text-lg tracking-[0.2em] uppercase"
+                                className="input-field !rounded-2xl text-center font-mono text-lg tracking-[0.2em] uppercase"
                                 maxLength={8}
                                 autoFocus
                             />
                         </div>
                         <div className="flex gap-3">
                             <button
+                                type="button"
                                 onClick={() => setMode('choose')}
-                                className="btn-secondary flex-1"
+                                className="btn-secondary flex-1 !min-h-12 cursor-pointer"
                             >
                                 {t('common.back')}
                             </button>
                             <button
+                                type="button"
                                 onClick={handleJoin}
                                 disabled={loading || !inviteCode.trim()}
-                                className="btn-primary flex-1 disabled:opacity-50"
+                                className="btn-primary flex-1 !min-h-12 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                             >
                                 {loading ? t('family.joining') : t('family.joinFamily')}
                             </button>
